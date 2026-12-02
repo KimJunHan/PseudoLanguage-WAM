@@ -173,7 +173,8 @@ def main():
         if os.path.exists(out):
             print(f"{out} 이미 있음 → 재사용", flush=True); continue
         # 수정(2026-12-02 12:5x): train 은 키프레임 흐름 샤드 dump_train_k{0..n-1}(dump_b2d.py --kf_shard k/n), val 은 전 프레임 dump_val
-        dds = sorted(glob.glob(os.path.join(a.dump_dir, f"dump_{split}_k*"))) or [os.path.join(a.dump_dir, f"dump_{split}")]
+        # 수정(2026-12-02 21시): glob 이 같은 이름의 로그 파일(dump_train_k0.log)까지 잡아 샤드 수를 6 으로 셌다 → 디렉터리만.
+        dds = sorted(d for d in glob.glob(os.path.join(a.dump_dir, f"dump_{split}_k*")) if os.path.isdir(d)) or [os.path.join(a.dump_dir, f"dump_{split}")]
         S = []
         for dd in dds:
             meta = json.load(open(os.path.join(dd, "meta.json")))

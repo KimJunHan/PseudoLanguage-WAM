@@ -48,6 +48,10 @@ class SelStackRuntime:
                 break
         rows = [prev[0], row] if prev else [row]
         D = {k: np.stack([r[k] for r in rows]) for k in ("poses", "traj", "feat", "raw", "resc", "sel", "veto", "L", "cmd", "ego", "af")}
+        # 수정(2026-12-02 18:5x): 지도 mf·교사 답 lf(·섞기 lfS) 묶음이 행에 있으면 함께 쌓는다(nuScenes 판정기 묶음 = NAVSIM pcm_ag_lang)
+        for k in ("mf", "lf", "lfS"):
+            if k in row:
+                D[k] = np.stack([r[k] for r in rows])
         D["tokens"] = np.arange(len(rows)).astype(str)
         D["prev"] = np.array([-1, 0]) if prev else np.array([-1])
         p = np.stack([self._p(r) for r in rows]); risk = K.risk_of(p)

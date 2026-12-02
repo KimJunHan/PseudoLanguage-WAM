@@ -53,7 +53,8 @@ def load_T():
 
 def anchor_cols(score):
     """score (n,16) 작을수록 선택 → [점수, 순위, 선택 표시] (n,16,3)"""
-    rank = np.argsort(np.argsort(score, 1), 1).astype(np.float32)
+    # 수정(2026-12-02 21시): 동점이면 배포 선택(argmax = 앞 번호)과 같게 안정 정렬. 기본 quicksort 는 B2D train 동점 1 표본에서 뒤 번호를 0 순위로 둠.
+    rank = np.argsort(np.argsort(score, 1, kind="stable"), 1, kind="stable").astype(np.float32)
     sel = (rank == 0).astype(np.float32)
     return np.stack([score.astype(np.float32), rank, sel], -1)
 
