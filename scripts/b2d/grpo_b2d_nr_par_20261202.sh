@@ -18,6 +18,7 @@ CAP_MIB=${CAP_MIB:-115000}
 NEED_MIB=${NEED_MIB:-32000}
 MAX_RETRY=${MAX_RETRY:-2}
 SUPERVISE_S0=${SUPERVISE_S0:-1}
+S0_WD=${S0_WD:-results/b2d_grpo_nr_20261202/runs/s0}   # 수정(12-03): 감독할 s0 폴더(병렬 폴더의 s0 를 감독하려면 지정)
 MCFG=configs/b2d/v2_teacher/stage2/mcmc_sft/sft_mcmc.py
 INIT=results/hipad_b2d_laq_v2_teacher_stage3_sft_mcmc_s0/iter_35212_ema.pth
 GC=configs/b2d/v2_teacher/grpo_nr_20261202
@@ -33,12 +34,14 @@ log "=== 병렬 대기기 SEEDS=\"$SEEDS\" GPUS=\"$GPUS\" NEED ${NEED_MIB} CAP $
 
 declare -A WD PID TRY STATE GPUOF
 for s in $SEEDS; do WD[$s]=$RD2/runs/s$s; TRY[$s]=0; STATE[$s]=pending; done
-if [ "$SUPERVISE_S0" = 1 ]; then WD[0]=$RD/runs/s0; TRY[0]=0; STATE[0]=external; SEEDS="0 $SEEDS"; fi
+if [ "$SUPERVISE_S0" = 1 ]; then WD[0]=$S0_WD; TRY[0]=0; STATE[0]=external; SEEDS="0 $SEEDS"; fi
 
 finished() { [ -f "${WD[$1]}/DONE" ] || [ -f "${WD[$1]}/G3_STOP.json" ]; }
 pick_gpu() {
     local g used
     for g in $GPUS; do
+        # 수정(12-03): GPU0 은 CARLA 가 그 GPU 에 없을 때만(학습이 있으면 CARLA 렌더링 VK_ERROR_DEVICE_LOST — 반대도 피함)
+        if [ "$g" = 0 ] && nvidia-smi -i 0 --query-compute-apps=pid --format=csv,noheader | xargs -r -I{} ps -o comm= -p {} | grep -qi carla; then continue; fi
         used=$(nvidia-smi -i "$g" --query-gpu=memory.used --format=csv,noheader,nounits) || continue
         if [ $((used + NEED_MIB)) -le "$CAP_MIB" ]; then echo "$g"; return 0; fi
     done
@@ -52,7 +55,7 @@ launch() {   # $1 시드 $2 GPU
     local extra=(); [ "$g" = 0 ] && extra=(HIPAD_ALLOW_GPU0=1)
     setsid env "${extra[@]}" CUDA_VISIBLE_DEVICES=$g B2D_NR_GPU=$g bash -c '"$@"; echo $? > "'"${WD[$s]}"'/.rc"' _ \
         $PY $TL $GC/full_s$s.py --model-config "$MCFG" --init-ckpt "$INIT" --work-dir "${WD[$s]}" --gates-dir "$GATES" \
-        > "$lg" 2>&1 < /dev/null 7>&- &
+        > "$lg" 2>&1 < /dev/null 7>&- 6>&- &   # 수정(12-03): 기동 잠금(fd 6)을 자식이 물려받아 다음 기동이 영영 막히던 결함
     PID[$s]=$!; GPUOF[$s]=$g; STATE[$s]=running
     log "s$s 기동 GPU$g try ${TRY[$s]} pid ${PID[$s]} → $lg"
     echo "$(date '+%F %T') s$s GPU$g try ${TRY[$s]} $lg" >> "$RD2/launches.txt"
@@ -85,11 +88,11 @@ while : ; do
           pending)
             alldone=0
             if finished "$s"; then STATE[$s]=done; continue; fi
-            exec 6>"results/.b2d_nr_par_launch.lock"; flock 6
-            if g=$(pick_gpu); then launch "$s" "$g"; sleep 240; fi   # 메모리가 잡힐 때까지 다음 배치 보류
+            exec 6>"results/.b2d_nr_par_launch2.lock"; flock 6   # 수정(12-03): 옛 잠금 파일은 실행 중 s0 가 fd 를 쥐고 있어 새 파일
+            if g=$(pick_gpu); then launch "$s" "$g"; sleep 240 7>&- 6>&-; fi   # 메모리가 잡힐 때까지 다음 배치 보류
             exec 6>&- ;;
         esac
     done
     [ "$alldone" = 1 ] && { log "=== 모든 시드 끝: $(for s in $SEEDS; do printf 's%s=%s ' $s ${STATE[$s]}; done) ==="; exit 0; }
-    sleep 120
+    sleep 120 7>&-
 done

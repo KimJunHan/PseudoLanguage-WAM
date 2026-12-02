@@ -137,8 +137,10 @@ def ec_select_vec(d, idx, risk, tau, delta, pen, lam):
     return np.where(has, cc, s)
 
 
-def sequential(d, risk, p, P, rule, ec_pen, lam, model=None, theta=np.inf, groups=GROUPS, restrict="riskcap", pos=None, return_c=False):
-    """①→②→③/④ 인과 순차 선택. ec_pen (n,K_prev,K) = 직전 후보 j 기준 현재 후보 EC 실패 확률(직전 없음 NaN)."""
+def sequential(d, risk, p, P, rule, ec_pen, lam, model=None, theta=np.inf, groups=GROUPS, restrict="riskcap", pos=None, return_c=False, rho=None):
+    """①→②→③/④ 인과 순차 선택. ec_pen (n,K_prev,K) = 직전 후보 j 기준 현재 후보 EC 실패 확률(직전 없음 NaN).
+    수정(2026-12-03): rho(기본 None = 기존과 같음) — 교체 후보 m 의 위험이 r(c) + rho 를 넘으면 교체 금지(안전 필터 τ 를 끈 경우에도 작동하는 위험 여유).
+    nuScenes v2 판정에서 τ = 끔(1.01) 이면 riskcap 상한 max(r_c, τ) 가 1.01 이 되어 교체 위험 제약이 사라짐을 확인 → v3 사전 등록 격자."""
     tau, delta = rule["params"]["tau"], rule["params"]["delta"]
     n, K = d["resc"].shape
     pos = positions(d) if pos is None else pos
@@ -158,6 +160,9 @@ def sequential(d, risk, p, P, rule, ec_pen, lam, model=None, theta=np.inf, group
         if restrict == "riskcap":
             r = risk[idx]
             g[r > np.maximum(r[ar, c], tau)[:, None]] = -np.inf
+        if rho is not None:
+            r = risk[idx]
+            g[r > (r[ar, c] + rho)[:, None]] = -np.inf
         m = np.argmax(g, 1)
         ok = np.isfinite(g[ar, m]) & (g[ar, m] > theta)
         pick[idx[ok]] = m[ok]
