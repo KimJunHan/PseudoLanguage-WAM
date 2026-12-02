@@ -8,7 +8,9 @@
   p3b  <p3b_refiner 인자...>     (fit)
   l1dump <dump_nusc 인자...>     subset_indices(train, stride) 결과를 ROLL_KEEP token 으로 거름(순서 유지)
   l1score <score_nusc 인자...>   (dump 들은 이미 같은 거른 집합이어야 함 — score_nusc 의 순서 단언이 확인)
-  l1filterO <src_root> <dst_root> <seeds...>  기존 O 군 덤프(교사 무관)를 ROLL_KEEP 로 걸러 복사(재현 검사용 첫 장면 유지 단언)"""
+  l1filterO <src_root> <dst_root> <seeds...>  기존 O 군 덤프(교사 무관)를 ROLL_KEEP 로 걸러 복사(재현 검사용 첫 장면 유지 단언)
+  evalsub --out <eval_dir>      nusc_trainsub_eval eval 을 깨끗한 부분집합 장면 목록으로(원 도구는 stride 로 장면 목록을 다시 만들어
+                                devkit 'train' 분할을 175 장면으로 둠 → 예측 102 장면과 불일치 단언. 근본 수정: 장면 목록을 ROLL_SUB_PKL 에서 만든다)"""
 import json
 import os
 import sys
@@ -56,6 +58,21 @@ def main():
             os.makedirs(os.path.join(dst, f"O_s{s}"), exist_ok=True)
             torch.save(d, os.path.join(dst, f"O_s{s}", "dump.pt"))
             print("O", s, len(S))
+        return
+    if cmd == "evalsub":
+        import pickle  # 프로젝트 내부 info pkl(신뢰)
+        sub = need("ROLL_SUB_PKL")
+        from tools import nusc_trainsub_eval as NTE
+        data = pickle.load(open(sub, "rb"))
+        scn = {x["token"]: x["name"] for x in json.load(open(os.path.join(ROOT, "data/nuscenes", data["metadata"]["version"], "scene.json")))}
+        names = []
+        for x in data["infos"]:
+            if not names or names[-1] != scn[x["scene_token"]]:
+                names.append(scn[x["scene_token"]])
+        assert len(set(names)) == len(names)
+        NTE.ensure_subset = lambda stride, data_root="data/nuscenes": (sub, names)
+        import argparse
+        NTE.cmd_eval(argparse.Namespace(out=args[args.index("--out") + 1]))
         return
     geom, calib = patch_geom()
     print(f"[swap_run] {cmd} 교사 기하 = {geom}", flush=True)

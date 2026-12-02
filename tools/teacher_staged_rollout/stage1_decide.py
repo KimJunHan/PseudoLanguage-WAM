@@ -13,12 +13,15 @@ def rd(p):
 
 
 def main():
-    p3 = rd(os.path.join(RD, "screens/screen_p3.json")); p3b = rd(os.path.join(RD, "screens/screen_p3b.json"))
-    l1 = rd(os.path.join(RD, "l1/screen.json"))
-    r = dict(P3=None if p3 is None else p3.get("PASS"), P3b=None if p3b is None else p3b.get("PASS"),
-             L1=None if l1 is None else l1.get("gate", {}).get("T", {}).get("PASS"))
+    # 수정(12-02 22시대, 사용자 "관문 수치 기준을 너무 높게 잡지는 말자"): 판정 = stage1_judge.py(중간 문턱). 원 도구 판정(screen_*.json)은 보고만.
+    import subprocess
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "stage1_judge.py"), os.path.relpath(RD, ROOT)], check=True, cwd=ROOT)
+    j = rd(os.path.join(RD, "stage1_judge.json"))
+    r = {k: (None if j.get(k) is None else j[k]["PASS"]) for k in ("P3", "P3b", "L1")}
+    orig = dict(P3=(rd(os.path.join(RD, "screens/screen_p3.json")) or {}).get("PASS"), P3b=(rd(os.path.join(RD, "screens/screen_p3b.json")) or {}).get("PASS"),
+                L1=((rd(os.path.join(RD, "l1/screen.json")) or {}).get("gate", {}).get("T", {}) or {}).get("PASS"))
     done = all(v is not None for v in r.values())
-    out = dict(time=time.strftime("%F %T"), screens=r, complete=done,
+    out = dict(time=time.strftime("%F %T"), screens=r, original_rule_report=orig, complete=done,
                STAGE1_PASS=bool(any(v for v in r.values())) if done else None,
                next="단계 ② NAVSIM(조정자 승인 뒤 기동)" if done and any(r.values()) else ("멈춤 — 단계 ② 안 함" if done else "대기"),
                prereg=rd(os.path.join(RD, "l1/prereg.json")))

@@ -107,8 +107,8 @@ log "사전 등록 부록 sha256 $(cut -d' ' -f1 $RD/prereg_stage1_addendum.md.s
 export TGF_TEACHER_GEOM=$G.npz TGF_TEACHER_CALIB=${G}_calib.json TGF_OUT=$RD/screens ROLL_SUB_PKL=$RD/subset_tclean/nuscenes_infos_train_s4_tclean.pkl
 cp -n results/teacher_gauss_future_20261202/prereg.json $RD/screens/; cp -n results/teacher_gauss_future_20261202/p3/class_height.json $RD/screens/p3/
 P=$RD/screens/p3; PB=$RD/screens/p3b
-evalq(){ while [ $(pgrep -fc "nusc_trainsub_eval.py eval --out $RD/screens") -ge 4 ]; do sleep 60; done
-  ( CUDA_VISIBLE_DEVICES="" nice -n 10 python tools/nusc_trainsub_eval.py eval --out $1 > $1/../eval.log 2>&1 && log "평가 끝 $1" || log "평가 실패 $1" ) & }
+evalq(){ while [ $(pgrep -fc "swap_run.py evalsub --out $RD/screens") -ge 4 ]; do sleep 60; done
+  ( CUDA_VISIBLE_DEVICES="" nice -n 10 python $TR/swap_run.py evalsub --out $1 > $1/../eval.log 2>&1 && log "평가 끝 $1" || log "평가 실패 $1" ) & }
 gfit(){ local g=""; while [ -z "$g" ]; do stopq; g=$(pick_gpu 12); [ -z "$g" ] && sleep 300; done; echo $g; }
 
 l1_chain(){
