@@ -63,6 +63,9 @@ GRPO_DEFAULT = dict(variant="Full", seed=0, steps=3000, M=4, G=8, micro_batch=8,
                     warmup=100, warmup_ratio=0.1, clip=1.0, ema_decay=0.99708, ema_ramp=137, lambda_bc=0.1, lambda_cls=0.5,
                     rho=ar1.RHO, ckpt_interval=250, log_interval=10, monitor_interval=50, g3_start=250, g3_window=500,
                     g3_stop_pp=0.05, g3_ep_drop=0.05, bc_target="gt", score_workers=16)
+# 수정(2026-11-16): 선택 키(GRPO_DEFAULT 에 넣지 않음 — 없는 config 는 self.g 가 종전과 같다). docs/grpo_navsim_safe_20261116.md
+#   reward_weights = dict(ep, ttc, lk, hc, ec): 있으면 보상 = advantage.weighted_reward(하위 점수, 두 프레임 EC, 가중).
+GRPO_OPTIONAL = ("reward_weights",)
 
 
 # ---------------------------------------------------------------- 보조
@@ -134,7 +137,10 @@ def check_gpu(a):
     if dev is None or dev.strip() == "" or "," in dev:
         raise SystemExit(f"CUDA_VISIBLE_DEVICES={dev!r} — 정확히 한 장")
     if dev == "2":
-        raise SystemExit("GPU2 는 Bench2Drive 전용 — 사용 금지")
+        # 수정(2026-11-27): 사용자 승인(11-27 "진행하자") — B2D fold A 종료 뒤 EPDMS 정렬 GRPO 에 GPU2 사용. 명시 스위치(대기기가 fold A 종료 확인 뒤 설정)일 때만 허용.
+        if os.environ.get("GRPO_ALLOW_GPU2_EPDMS92") != "1":
+            raise SystemExit("GPU2 는 Bench2Drive 전용 — 사용 금지")
+        return dev
     g2 = a.smoke or a.measure_sigma_ref > 0 or a.hold_all_graphs
     if dev == "0":
         if not (os.environ.get("HIPAD_ALLOW_GPU0") == "1" and g2):
@@ -192,6 +198,25 @@ class MuRef:
         return self.mu[i].astype(np.float64)
 
 
+def prev_token_map(infos, cache_toks, gap_s=0.55):
+    """수정(2026-11-16): EC 직전 프레임 규칙 — 공식 run_pdm_score_one_stage.infer_start_adjacent_mapping 과 같게, 지표 캐시가 있는
+    평가 프레임(navsim token)을 log 별 시각순으로 놓고 바로 앞 프레임과의 차가 gap_s 이하이면 그 앞 프레임을 직전으로 둔다.
+    시각은 info timestamp(µs). 채점 쪽은 metric cache 시각으로 0 < dt < 0.55 를 다시 단언한다(grpo_scorer._two_frame_ec)."""
+    per_log = {}
+    for inf in infos:
+        t = inf.get("navsim_token") if inf.get("is_eval_frame") else None
+        if t is None or t not in cache_toks:
+            continue
+        per_log.setdefault(inf["log_name"], {})[t] = inf["timestamp"] * 1e-6
+    out = {}
+    for d in per_log.values():
+        seq = sorted(d.items(), key=lambda x: x[1])
+        for (pt, ptime), (ct, ctime) in zip(seq[:-1], seq[1:]):
+            if abs(ctime - ptime) <= gap_s:
+                out[ct] = pt
+    return out
+
+
 # ---------------------------------------------------------------- 채점 서버
 class Server:
     def __init__(self, sock, metric_cache, workers, log_path, timeout=900):
@@ -201,7 +226,12 @@ class Server:
         self.client = None
         self.log = open(log_path, "a")
         off = self.log.tell()            # 이번 기동 전 로그 크기 — 이전 기동의 [ready] 줄을 잘못 읽지 않도록 이후 내용만 본다
-        cmd = (f'source scripts/navsim/navsim_env.sh && exec "$NAVSIM_PY" tools/navsim/grpo/score_server.py '
+        # 수정(2026-11-12): 채점 서버는 OMP/OPENBLAS/MKL 스레드 1 을 요구한다(score_server.ScoreServer 가 아니면 RuntimeError). 학습 체인이
+        #   OMP_NUM_THREADS=8 을 export 하면 서버가 그 값을 물려받아(score_server 의 setdefault 는 이미 있는 값을 두므로) 기동 즉시 죽었다
+        #   (실측 11-12 GPU0 스모크, 옛 체인 run_grpo_navsim_chain.sh 도 같은 export). 서버 명령에만 1 로 명시한다(학습 프로세스 스레드 불변).
+        #   #이전 cmd = (f'source scripts/navsim/navsim_env.sh && exec "$NAVSIM_PY" ...
+        cmd = (f'source scripts/navsim/navsim_env.sh && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 '
+               f'exec "$NAVSIM_PY" tools/navsim/grpo/score_server.py '
                f'--socket {sock} --workers {int(workers)} --metric-cache {metric_cache}')
         self.p = subprocess.Popen(["bash", "-c", cmd], cwd=str(ROOT), stdout=self.log, stderr=subprocess.STDOUT)
         try:
@@ -286,6 +316,10 @@ class Trainer:
         from extract_pdm_centerlines import CenterlineStore      # 모든 변형: KL 감시 기저를 차선축으로 통일(C1·C2·R 포함)
         self.store = CenterlineStore(a.centerlines)
         self.mu_ref = MuRef(gates["mu_ref_path"]) if gates["mu_ref_path"] else None
+        # 수정(2026-11-16): 안전·승차감 가중 보상(선택). 꺼져 있으면(기본) 아래 속성은 쓰이지 않는다.
+        self.rw = g.get("reward_weights")
+        self.ec_cache = {}                     # navsim token → (step, 배포 궤적 시뮬레이션 상태 (41, S), start_time_s)
+        self.prev_tok = prev_token_map(self.ds.data_infos, self.cache_toks) if self.rw else None
         self.step = 0
         self.mon = []          # [(step, stop, ep, speed, kl)]
         self.stats = dict(dup_tokens=0)
@@ -319,7 +353,9 @@ class Trainer:
                     rng=dict(torch=torch.get_rng_state(), cuda=torch.cuda.get_rng_state_all(), numpy=np.random.get_state(),
                              py=random.getstate()),
                     mon=self.mon, stats=self.stats, init_ckpt=os.path.abspath(self.a.init_ckpt),
-                    model_config=os.path.abspath(self.a.model_config))
+                    model_config=os.path.abspath(self.a.model_config),
+                    # 수정(2026-11-16): 보상 가중이 켜진 런만 EC 직전 궤적 캐시를 저장(재개 재현성). 꺼지면 키 없음(종전과 같음)
+                    **({"ec_cache": self.ec_cache} if self.rw else {}))
 
     def save(self, name="latest.pth"):
         p = self.work / name
@@ -355,6 +391,8 @@ class Trainer:
         random.setstate(st["rng"]["py"])
         self._np_state = st["rng"]["numpy"]
         self.mon, self.stats, self.step = st["mon"], st["stats"], st["step"]
+        if self.rw:   # 수정(2026-11-16): EC 직전 궤적 캐시 복원(보상 가중 런만)
+            self.ec_cache = st["ec_cache"]
         print(f"[재개] step {self.step}", flush=True)
 
     def write_mem_summary(self):
@@ -421,7 +459,18 @@ class Trainer:
             sub[nav] = cands
             fr.append(dict(b=b, tok=nav, top=top, E16=E16, eta=eta, oor=0 if info is None else int(info["out_of_range"].sum())))
         if sub:
-            self.server.client.submit((self.step, k), sub)
+            if self.rw:   # 수정(2026-11-16): EC 요청 — 배포 궤적(rescore 후 argmax) 상태를 받아 두고, 직전 프레임 것이 있으면 EC 계산
+                ec_req = {}
+                for f in fr:
+                    pt = self.prev_tok.get(f["tok"])
+                    e = self.ec_cache.get(pt) if pt is not None else None
+                    if e is not None and e[0] != self.step - 1:
+                        e = None                        # 직전 step(같은 스트림 슬롯의 0.5 s 전 프레임)이 아닌 기록은 쓰지 않는다
+                    ec_req[f["tok"]] = dict(keep_idx=int(np.argmax(resc_np[f["b"]])),
+                                            prev_states=None if e is None else e[1], prev_time_s=None if e is None else e[2])
+                self.server.client.submit((self.step, k), sub, ec=ec_req)
+            else:
+                self.server.client.submit((self.step, k), sub)
         # 계측(G2-7)
         mem = torch.cuda.max_memory_allocated() / 2 ** 20
         return dict(k=k, mu16=mu16, raw16=raw16, L_bc=L_bc, mu_np=mu_np, raw_np=raw_np, resc_np=resc_np, frames=fr,
@@ -457,6 +506,16 @@ class Trainer:
                 kl = float(ar1.kl_np(mu_b[sel], self.mu_ref.get(f["tok"])[sel], Esel, self.sig))
             rec["mon"].append((self.step, bool(stop), ep, endd / 4.0, kl, float(out["epdms"][sel])))
             rec["oor"] += f["oor"]
+            if self.rw:   # 수정(2026-11-16): 보상 교체(advantage·L_cls 목표에만; 감시 기록은 위 종전 epdms 그대로)
+                self.ec_cache[f["tok"]] = (self.step, out["keep_states"], out["start_time_s"])
+                ecv = np.asarray(out["ec"])
+                rec.setdefault("ec_n", 0); rec.setdefault("ec_pass", 0.0); rec.setdefault("rw_sum", 0.0); rec.setdefault("rw_cnt", 0)
+                if not np.isnan(ecv).all():
+                    rec["ec_n"] += 1
+                    rec["ec_pass"] += float(ecv.mean())
+                out = dict(out)
+                out["epdms"] = AD.weighted_reward(out["subscores"], ecv, self.rw)
+                rec["rw_sum"] += float(out["epdms"].sum()); rec["rw_cnt"] += len(out["epdms"])
             tgt, valid = None, False
             if self.rl:
                 sc = AD.build_scene(f["tok"], out, M=M, G=G, mu16=mu_b, top_modes=top)
@@ -543,6 +602,8 @@ class Trainer:
         N = max(1, n_rl * self.M * self.G)
         for p in self.params:
             p.grad = None
+        if self.rw:   # 수정(2026-11-16): EC 캐시는 직전 step 기록만 남긴다(이번 step 에 쓸 것)
+            self.ec_cache = {t: v for t, v in self.ec_cache.items() if v[0] == self.step - 1}
         pend, recs, acc = {}, [], ({} if record else None)
         t_wait = 0.0
         mems = []
@@ -586,6 +647,12 @@ class Trainer:
         out["cls_valid"] = int(sum(r["cls_valid"] for r in recs))
         out["lg_n"] = int(sum(r["lg_n"] for r in recs))
         out["basis_oor"] = int(sum(r["oor"] for r in recs))
+        if self.rw:   # 수정(2026-11-16): EC 정의 프레임 수·EC 통과율(정의 프레임 후보 평균)·학습 보상 평균
+            n_ec = int(sum(r.get("ec_n", 0) for r in recs))
+            out["ec_frames"] = n_ec
+            out["ec_pass_mean"] = float(sum(r.get("ec_pass", 0.0) for r in recs) / n_ec) if n_ec else None
+            cnt = int(sum(r.get("rw_cnt", 0) for r in recs))
+            out["reward_mean"] = float(sum(r.get("rw_sum", 0.0) for r in recs) / cnt) if cnt else None
         for r in recs:
             self.mon.extend(r["mon"])
         if record:
@@ -755,10 +822,15 @@ def load_grpo(path, sets, smoke):
     from mmcv import Config
     c = Config.fromfile(path)
     g = dict(GRPO_DEFAULT)
-    unknown = set(c.grpo) - set(g)
+    unknown = set(c.grpo) - set(g) - set(GRPO_OPTIONAL)   # 수정(2026-11-16): 선택 키 허용 #이전 set(c.grpo) - set(g)
     if unknown:
         raise SystemExit(f"알 수 없는 grpo 키 {unknown}")
     g.update(c.grpo)
+    if "reward_weights" in g:   # 수정(2026-11-16): 평범한 dict(float) 로 고정하고 검사
+        rw = {k: float(v) for k, v in dict(g["reward_weights"]).items()}
+        if set(rw) != set(AD.REWARD_KEYS) or any(v < 0 for v in rw.values()) or sum(rw.values()) <= 0:
+            raise SystemExit(f"reward_weights {rw} — 키 {AD.REWARD_KEYS}, 음수 금지")
+        g["reward_weights"] = rw
     for s in sets:
         if not smoke:
             raise SystemExit("--set 은 스모크·G2 전용(본 런 설정은 config 로만)")

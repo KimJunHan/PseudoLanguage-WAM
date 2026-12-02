@@ -136,7 +136,9 @@ class ScoreClient:
             raise RuntimeError(f"채점 서버 오류({msg.get('op')}): {r.get('error')}")
         return r
 
-    def submit(self, mb_id, batch):
+    def submit(self, mb_id, batch, ec=None):
+        """수정(2026-11-16): ec(기본 None = 종전 메시지 그대로) = {token: dict(keep_idx=int, prev_states=(41,S)|None,
+        prev_time_s=float|None)} — 그 token 결과에 keep_states·start_time_s·ec 를 더한다(grpo_scorer.score_token ec_req)."""
         if mb_id in self.pending or mb_id in self._ready:
             raise ValueError(f"mb_id {mb_id} 가 이미 대기 중")
         if not batch:
@@ -147,7 +149,15 @@ class ScoreClient:
             if c.ndim != 3 or c.shape[1] != 8 or c.shape[2] not in (2, 3) or not np.isfinite(c).all():
                 raise ValueError(f"{tok}: 후보 형식 {c.shape} 또는 비유한값 — (K,8,2|3) ego 프레임")
             b[str(tok)] = c
-        self._rpc(dict(op="submit", mb_id=mb_id, batch=b))
+        msg = dict(op="submit", mb_id=mb_id, batch=b)
+        if ec is not None:   # 수정(2026-11-16): EC 요청은 모든 token 에 있어야 한다(일부만이면 오류)
+            if set(map(str, ec)) != set(b):
+                raise ValueError("ec 요청 token 집합이 batch 와 다르다")
+            msg["ec"] = {str(t): dict(keep_idx=int(v["keep_idx"]),
+                                      prev_states=None if v.get("prev_states") is None else np.asarray(v["prev_states"], np.float64),
+                                      prev_time_s=None if v.get("prev_time_s") is None else float(v["prev_time_s"]))
+                         for t, v in ec.items()}
+        self._rpc(msg)   # 수정(2026-11-16): #이전 self._rpc(dict(op="submit", mb_id=mb_id, batch=b))
         self.pending.add(mb_id)
 
     def _fetch(self, block, timeout):
@@ -338,7 +348,7 @@ class ScoreServer:
             self.n_tok += len(st["out"])
             c.lock.notify_all()
 
-    def _submit(self, c, mb_id, batch):
+    def _submit(self, c, mb_id, batch, ec=None):   # 수정(2026-11-16): ec(EC 요청, 기본 None = 종전 작업 tuple)
         unknown = [t for t in batch if t not in self.paths]
         if unknown:
             raise KeyError(f"지표 캐시에 없는 token {unknown[:5]}{' ...' if len(unknown) > 5 else ''}")
@@ -346,6 +356,8 @@ class ScoreServer:
             raise RuntimeError(f"채점 워커 풀이 깨졌다(서버 재시작 필요): {self.broken}")
         # 수정(2026-11-06): 검토 2 — guide 를 작업 tuple 에 넣는다 #이전 (t, path, poses, False)
         jobs = [(t, self.paths[t], self.G._as_poses(cands), False, self.guide) for t, cands in batch.items()]   # 형식 오류는 여기서 예외
+        if ec is not None:   # 수정(2026-11-16): 작업 tuple 6 번째 = EC 요청(grpo_scorer._job)
+            jobs = [j + (ec[j[0]],) for j in jobs]
         with c.lock:
             if mb_id in c.inflight or any(m == mb_id for m, _, _ in c.done):
                 raise ValueError(f"mb_id {mb_id} 중복")
@@ -415,7 +427,7 @@ class ScoreServer:
                 op = msg.get("op")
                 try:
                     if op == "submit":
-                        self._submit(c, msg["mb_id"], msg["batch"])
+                        self._submit(c, msg["mb_id"], msg["batch"], msg.get("ec"))   # 수정(2026-11-16): EC 요청 #이전 인자 3 개
                         rep = dict(ok=True)
                     elif op == "poll":
                         rep = dict(ok=True, results=self._poll(c, msg.get("block"), msg.get("timeout")))

@@ -27,6 +27,21 @@
 #      결과가 재현되지 않는다. 프로젝트 규칙(root-cause only, skip 금지)에 어긋난다.
 #      캐시 로더가 누락을 명시적으로 알리고, 호출부가 실패하도록 한다.
 
+# 분석: (2026-12-01, 주석만 추가 — 동작 무변경) 교사 융합 gated cross-attn = 학위논문 §5.5.2 '융합 방식' 식 (eq:gate),
+# 분석:   기여 C1(제5장)의 핵심 모듈. 식: Q' = Q + g ⊙ A,  A = CrossAttn(Q, K=V=Proj(H_teacher) + E_type).
+# 분석:   게이트 학습 성질 = §5.5.5 식 (eq:gate_grad), 융합 위치 = §5.5.3, 정식화·성질 = §5.6.
+# 분석: 최종 경로 사용: nuScenes·NAVSIM·B2D 2단계/MCMC SFT/GRPO config 모두 model.head.onedecoder_head.qwen_token_attn =
+# 분석:   QwenTokenAttn(embed_dims 256, heads 8, qwen_hidden_dim 1536, proj_hidden 512, num_layers 6, seg_bounds [900, 1000],
+# 분석:   sep_gate_segs [2], num_token_types 7, route_segs None) — 세 데이터셋 같은 값.
+# 분석: 텐서 형상(최종 config 기준):
+# 분석:   qwen_hidden (B, L_tot, 1536) bf16 — 교사 캐시 7 폴더(context·detection·tracking·motion·map·plan·action)를 이어 붙인 것
+# 분석:     (loading.py LoadTeacherCacheNusc / loading_b2d.py LoadTeacherCacheB2D), qwen_type (B, L_tot) 폴더 번호 0..6, qwen_mask (B, L_tot).
+# 분석:   kv = project_kv(...) (B, L_tot, 256) — 사영 MLP 1536→512→256 + LayerNorm + 유형 임베딩(7, 256). 디코더 forward 당 1 회 계산, 6 계층 공유.
+# 분석:   query (B, N, 256) — 통합 쿼리 풀. 행 구간 [0, 900) 검출, [900, 1000) 지도, [1000, N) 계획·자차(seg_bounds).
+# 분석:   gate (6 계층, 3 구간, 256) 0 초기화. 구간 2(계획·자차)는 gate_sep (6, 1, 256) 로 분리(2단계에서 lr 배수 따로).
+# 분석:   출력 (B, N, 256) = query + g ⊙ A. g = 0 이면 기반 HiP-AD 와 비트 동일(교사 끔 대조의 근거).
+# 분석: 호출부: models/decoder/unified_decoder.py SparseOneDecoder.forward 의 operation_order 'qwen_attn' 분기(계층마다 refine 앞).
+
 import torch
 import torch.nn as nn
 from mmcv.cnn.bricks.registry import ATTENTION
@@ -269,6 +284,8 @@ class QwenTokenAttn(BaseModule):
             prev = max(prev, end)  # 수정(2026-11-09): row_offset 0 이면 경계가 단조라 종전 prev = end 와 같다. #이전 prev = end
         if not self.training and self.eval_gate_scale != 1.0:
             g = g * self.eval_gate_scale  # 수정(2026-10-26): 진단 전용 평가 배율(위 __init__ 설명)
+        # 분석: g (N, 256) = 쿼리 행별로 구간 게이트를 펼친 것, out (B, N, 256) = A(잔차 없는 교차 어텐션). 논문 식 (eq:gate) Q + g⊙A.
+        # 분석:   최종 평가는 eval_gate_scale = 1.0(배율 진단은 §9.8, 판정 수치에 쓰지 않음).
         return query + g.to(out.dtype) * out
 
     def _routed_attn(self, query, kv, qwen_mask, qwen_type, row_offset=0):  # 수정(2026-11-09): C3 GRPO §9.3 row_offset(forward 설명)

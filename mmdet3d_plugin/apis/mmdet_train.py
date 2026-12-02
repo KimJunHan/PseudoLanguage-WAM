@@ -4,6 +4,7 @@
 #  Modified by Zhiqi Li
 # ---------------------------------------------
 import random
+import re  # 수정(2026-11-12): 재개 파일 이름 확인
 import warnings
 
 import numpy as np
@@ -254,6 +255,17 @@ def custom_train_detector(
 
     if cfg.resume_from:
         runner.resume(cfg.resume_from)
+        # 수정(2026-11-12): 재개 시 micro-iter 한 칸 중복 근본 수정 — mmcv CheckpointHook 은 after_train_iter(옵티마이저 훅이
+        #   step 을 마친 뒤, runner._iter 증가 전)에 저장하므로 iter_<N>.pth 의 내용은 micro-iter N 개를 마친 상태인데 meta.iter = N-1 이다.
+        #   runner.resume 은 _iter = N-1 로 두므로 마지막 micro-iter(N-1)를 한 번 더 돌린다(같은 배치 중복, 1/누적 기울기 step 1 회,
+        #   EMA 갱신 1 회 추가 — B2D 실측 EMA 갱신 3668→3669). 파일 이름 N == meta.iter + 1 일 때만 _iter = N 으로 맞춘다
+        #   (파일 규칙은 그대로: tools/ema_to_ckpt.py·tools/navsim/convert_*.py 의 meta.iter = N-1 검사와 같다). 다르면 규칙을 모르는 파일이라 멈춘다.
+        _k = int(runner.iter)
+        _m = re.fullmatch(r"iter_(\d+)\.pth", osp.basename(osp.realpath(cfg.resume_from)))
+        if _m is None or int(_m.group(1)) != _k + 1:
+            raise RuntimeError(f"resume: {cfg.resume_from} 의 파일 이름과 meta.iter {_k} 가 'iter_<meta.iter+1>.pth' 규칙에 맞지 않다 — 멈춘다")
+        runner._iter = _k + 1
+        logger.info(f"resume: {osp.basename(osp.realpath(cfg.resume_from))} → runner.iter {_k} → {runner.iter} (마친 micro-iter 수, 중복 없이 다음 iter 부터)")
         # 수정(2026-11-09): 학습 속도 근본 수정(docs/navsim_s1_divergence_20261109.md §8 원인 1) — mmcv runner.resume 은
         #   체크포인트를 map_location=cuda 로 읽어 Adam/AdamW 의 state["step"](스칼라)까지 GPU 로 올린다. torch 의 비-fused·
         #   비-capturable 경로는 step 을 CPU 텐서로 만들고 bias correction 에서 step.item() 을 부르므로, GPU 에 있으면 파라미터마다
@@ -271,7 +283,7 @@ def custom_train_detector(
                         _moved += 1
             if _moved:
                 logger.info(f"resume: optimizer state['step'] {_moved} 개를 CPU 로 옮김(비-fused·비-capturable, torch 기본 배치)")
-        # 수정(2026-10-15): 재개 시 샘플러 상태 복원 — runner.resume 이 ckpt meta 의 iter K(micro-iter)를 읽은 직후,
+        # 수정(2026-10-15): 재개 시 샘플러 상태 복원 — runner.resume 직후(수정 2026-11-12: runner.iter = 마친 micro-iter 수 K = 파일 이름 N),
         #   runner.run 이 IterLoader(iter(dataloader)) 로 worker prefetch 를 시작하기 전에 GroupInBatchSampler 를
         #   K 배치만큼 인덱스만 앞으로 감는다 → 재개 첫 배치 = 무중단 런의 iter K 배치(G=1·G>1 공통). 새 런(resume 없음)은 무변경.
         if runner.iter > 0:

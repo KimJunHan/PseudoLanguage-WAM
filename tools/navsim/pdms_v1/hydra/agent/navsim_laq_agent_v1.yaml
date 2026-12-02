@@ -1,0 +1,10 @@
+# 수정(2026-11-16): navsim v1.1 PDMS 채점용 사전 계산 궤적 에이전트(hydra agent 그룹). v2 의 navsim_laq_agent.yaml 과 같은 표본화(4 s, 0.5 s → 8 포즈).
+_target_: navsim_laq_agent_v1.NavsimLaqAgentV1
+_convert_: 'all'
+pred_path: ???
+expected_navsim_root: ${oc.env:NAVSIM_V1_ROOT}
+trajectory_sampling:
+  _target_: nuplan.planning.simulation.trajectory.trajectory_sampling.TrajectorySampling
+  _convert_: 'all'
+  time_horizon: 4
+  interval_length: 0.5

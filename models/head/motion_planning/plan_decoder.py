@@ -1,4 +1,20 @@
 # 수정(2026-10-15): 경로 이동 models/plan/decoder.py → models/head/motion_planning/plan_decoder.py (소스 정리, 동작 동일).
+# 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(가)" — rescore_mode="splat"(기본 "box" = 종전 rescore, 비트 동일).
+#   종전 rescore: 검출 확신도 ≥ 0.15 물체의 top-1 모션 모드 박스와 자차 박스(크기 ×1.1, 전방 0.5 m)가 어느 시점이든 겹치면(0/1)
+#     그 계획 모드 logit 에 −999(모든 모드가 겹치면 억제 없음).
+#   splat(rescore_splat): 같은 문턱(score_thresh 0.15)을 통과한 물체만, 모든 모션 모드 k·미래 시점 t 마다 Gaussian 을 펼친다
+#     (models/common/gaussian_splat.py 식 (1)~(3)):
+#       평균 μ_akt = 물체 중심 + 누적 모션 변위(종전과 같은 좌표), 박스 공분산 Σ_a = R(ψ_akt) diag(ℓ²/12, w²/12) Rᵀ (ψ = 종전 get_yaw 규칙),
+#       자차 박스 공분산 Σ_e(종전 자차 박스 크기·yaw·0.5 m 오프셋 중심), 충돌 공분산 Σ_c = Minkowski(Σ_a, Σ_e) (trace 최소 외접),
+#       위치 불확실성 Σ_u(t) = (σ_v · t·Δt)² I (등속 가정의 속도 오차 σ_v → 위치 표준편차가 시간에 비례, Δt = 앵커 주기 1/2 Hz = 0.5 s),
+#       가중치 w_ak = c_a · p_ak (c_a = 검출 확신도, p_ak = 모션 모드 점수 정규화 σ_k / Σ_k σ_k) — "선택적": 믿을 확률만큼만 점유.
+#     계획 모드 m 의 충돌 확률 P_mt = 1 − Π_a (1 − Σ_k w_ak g_akmt), g = sqrt(|Σ_c|/|Σ_c+Σ_u|) exp(−½ dᵀ(Σ_c+Σ_u)⁻¹d) (d = 자차 − 물체 중심),
+#     P_m = max_t P_mt, 순위 점수 = log σ(logit_m) + λ · log(1 − P_m) (λ = 1 이면 log(모드 확률 × 무충돌 확률); 0/1 억제 대신 부드러운 벌점).
+#     수정(2026-11-10): 검토 — 계획 분류는 sigmoid(focal) logit 이라 확률 σ(logit) 의 로그(logsigmoid)에 벌점을 더한다(#이전 logit + λ log(1−P)).
+#     입력은 함수 안에서 float32 로 바꾼다. splat 모드에서 σ_v·λ 가 None 이면 생성 시점에 ValueError(조용한 기본값 없음).
+#     모든 모드가 충돌해도 상대 순위가 남으므로 종전의 "전부 충돌이면 억제 없음" 예외는 필요 없다(all_col 은 모두 False 로 반환).
+#   새 값 σ_v(splat_sigma_v, m/s)·λ(splat_penalty) 는 val 이 아닌 train 분할에서만 고른다: tools/select_splat_rescore.py
+#     (기본값 없음 — None 이면 splat 모드에서 오류. 선택 결과를 --cfg-options 로 넘긴다). 속도 앵커(rescore_speed) 경로는 splat 미지원(오류).
 import torch
 import numpy as np
 from typing import Optional
@@ -6,6 +22,7 @@ from mmdet.core.bbox.builder import BBOX_CODERS
 from ...common.box3d import *
 from ..detection_tracking.decoder import *
 from ...common.box_ops import box3d_to_corners_gpu
+from ...common.gaussian_splat import box_cov, traj_yaw, splat_collision_prob  # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(가)"
 
 
 def check_collision(boxes1, boxes2):
@@ -60,6 +77,16 @@ def corners_in_box(boxes1, boxes2):
     return collision
 
 
+# 분석: (2026-12-01, 주석만 추가) 계획 후처리·최종 모드 선택(등록 이름 BBOX_CODERS 'SparsePlanDecoder', config 키
+# 분석:   model.head.onedecoder_head.plan_decoder). 학위논문 §4.3.5 '추론 시 선택', §5.4.6 '헤드와 후처리', 재채점 §6.2 정의 def:splat.
+# 분석: 흐름(decode → select): ① 명령 선택(gt_ego_fut_cmd argmax, ego_fut_cmd > 1 일 때) → ② (temp, 2hz) 묶음 재채점
+# 분석:   (rescore_mode 'box' = HiP-AD/SparseDrive 충돌 −999 벌점, 'splat' = log σ(z) + λ log(1 − P_m)) → ③ anchor_refer 묶음 argmax 로 모드 선택
+# 분석:   → ④ 같은 모드 번호를 모든 앵커 묶음에 적용. 속도 앵커(speed, B2D) 는 decode 의 rescore_speed(box 만) 경로.
+# 분석: 데이터셋별 최종 설정: nuScenes 평가 = rescore_mode 'splat', splat_sigma_v 0.0, splat_penalty 1.0(--cfg-options, train 분할 선택값,
+# 분석:   results/eval_prevfinal_m*_ema_det_sel/splat_rescore_trainsel/cfg_options.txt). NAVSIM·B2D = 기본 'box'
+# 분석:   (NAVSIM 은 이 뒤에 모델 밖 후보 선택 파이프라인 — 안전 필터·EC·교체 판정기, tools/navsim/{ec_consistency,epdms90,epdms91}).
+# 분석: 형상: decode 입력 planning_output['classification'][-1] (B, N_plan, num_group), ['prediction'][-1] (B, N_plan, num_group·T·2) 증분 →
+# 분석:   cls_preds[g] (B, cmd, mode), reg_preds[g] (B, cmd, mode, T, 2) 누적(cumsum). 출력 dict 의 'plan_{temp|spat}_{...}' (T, 2) 궤적.
 @BBOX_CODERS.register_module()
 class SparsePlanDecoder(object):
     def __init__(
@@ -76,6 +103,9 @@ class SparsePlanDecoder(object):
             adapt_status=False,
             ego_start_yaw=None,  # 수정(2026-11-06): rescore 자차 박스 정지 모드·첫 시점 yaw(라디안). None=π/2(y 전진, nuScenes·B2D 종전값), NAVSIM(+x 전진)=0.0
             rescore_ego_offset=0.5,  # 수정(2026-11-06): rescore 자차 박스 중심의 궤적 원점 대비 전방 오프셋(m). 0.5=SparseDrive nuScenes 라이다 원점값, NAVSIM 후륜축 원점=1.461
+            rescore_mode="box",  # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(가)" — "box"(기본, 종전) | "splat"
+            splat_sigma_v=None,  # 수정(2026-11-10): (가) 위치 불확실성 증가율(m/s). train 분할 선택값(tools/select_splat_rescore.py)
+            splat_penalty=None,  # 수정(2026-11-10): (가) 벌점 세기 λ. train 분할 선택값
     ):
         super(SparsePlanDecoder, self).__init__()
         self.ego_fut_ts = ego_fut_ts
@@ -86,6 +116,14 @@ class SparsePlanDecoder(object):
         self.adapt_status = adapt_status
         self.ego_start_yaw = float(np.pi / 2 if ego_start_yaw is None else ego_start_yaw)  # 수정(2026-11-06): 전진축 규약(위 인자 설명)
         self.rescore_ego_offset = float(rescore_ego_offset)  # 수정(2026-11-06): 자차 박스 전방 오프셋(위 인자 설명)
+        # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(가)" — 파일 머리 설명. box 면 아래 값은 읽지 않는다.
+        assert rescore_mode in ("box", "splat"), rescore_mode
+        self.rescore_mode = rescore_mode
+        self.splat_sigma_v = None if splat_sigma_v is None else float(splat_sigma_v)
+        self.splat_penalty = None if splat_penalty is None else float(splat_penalty)
+        if rescore_mode == "splat" and (self.splat_sigma_v is None or self.splat_penalty is None):  # 수정(2026-11-10): 검토 — 생성 시점 검사
+            raise ValueError("rescore_mode='splat' 은 splat_sigma_v·splat_penalty 가 필요하다 — train 분할에서 tools/select_splat_rescore.py 로 "
+                             "고른 값을 --cfg-options 로 넘길 것(val 로 고르지 않는다). 기록·덤프는 rescore_mode=box 로 실행")
 
         self.anchor_types = anchor_types
         self.anchor_refer = anchor_refer
@@ -201,8 +239,12 @@ class SparsePlanDecoder(object):
                 if anchor_type == ("temp", "2hz"):
                     idx = self.anchor_types.index(anchor_type)
                     ego_fut_mode = reg_preds[idx].shape[1]
-                    cls_preds[idx], _ = self.rescore(
-                        cls_preds[idx], reg_preds[idx], motion_cls, motion_reg, det_anchors, det_confidence, ego_fut_mode=ego_fut_mode)
+                    if self.rescore_mode == "splat":  # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(가)"
+                        cls_preds[idx], _ = self.rescore_splat(
+                            cls_preds[idx], reg_preds[idx], motion_cls, motion_reg, det_anchors, det_confidence)
+                    else:
+                        cls_preds[idx], _ = self.rescore(
+                            cls_preds[idx], reg_preds[idx], motion_cls, motion_reg, det_anchors, det_confidence, ego_fut_mode=ego_fut_mode)
 
         # todo notice: temp & spat plan share the same pred cls score
         # todo while speed plan share the same cls score in the same speed areas
@@ -214,6 +256,7 @@ class SparsePlanDecoder(object):
         self._vis_modes = (reg_preds[_ref].detach(), cls_preds[_ref].detach())
 
         # step2. select modality
+        # 분석: 최종 계획 = anchor_refer 묶음의 (재채점된) 점수 argmax 모드 하나. 이 mode_idx 가 모든 묶음(temp/spat/speed)에 공유된다.
         mode_idx = self.anchor_types.index(self.anchor_refer)
         mode_idx = cls_preds[mode_idx].argmax(dim=-1)
         for i, anchor_type in enumerate(self.anchor_types):
@@ -319,7 +362,53 @@ class SparsePlanDecoder(object):
 
         return plan_cls, all_col
 
+    def rescore_splat(self, plan_cls, plan_reg, motion_cls, motion_reg, det_anchors, det_confidence,
+                      score_thresh=0.15, static_dis_thresh=0.5, dim_scale=1.1, sigma_v=None, penalty=None):
+        """수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(가)" — 파일 머리 설명의 부드러운 점유 벌점.
+        plan_cls (bs, M), plan_reg (bs, M, T, 2) 누적, motion_cls (bs, A, K) sigmoid, motion_reg (bs, A, K, Tm, 2) 누적 변위,
+        det_anchors (bs, A, 11), det_confidence (bs, A). score_thresh·static_dis_thresh·dim_scale 은 rescore 와 같은 값.
+        반환 (순위 점수 log σ(plan_cls) + λ log(1 − P_m) (bs, M), all_col = False (bs,)) — rescore 와 같은 형식(argmax 로 모드 선택).
+        수정(2026-11-10): 검토 — 반환값은 logit 이 아니라 로그 확률 점수다(위 설명), 입력은 float32 로 계산."""
+        sigma_v = self.splat_sigma_v if sigma_v is None else float(sigma_v)
+        penalty = self.splat_penalty if penalty is None else float(penalty)
+        if sigma_v is None or penalty is None:
+            raise ValueError("rescore_mode='splat' 은 splat_sigma_v·splat_penalty 가 필요하다 — train 분할에서 "
+                             "tools/select_splat_rescore.py 로 고른 값을 --cfg-options 로 넘길 것(val 로 고르지 않는다)")
+        plan_cls, plan_reg, motion_cls, motion_reg = plan_cls.float(), plan_reg.float(), motion_cls.float(), motion_reg.float()  # 수정(2026-11-10): 검토 — float32
+        det_anchors, det_confidence = det_anchors.float(), det_confidence.float()
+        bs, M, T, _ = plan_reg.shape
+        hz = float(str(self.anchor_refer[1]).lower().replace("hz", ""))
+        dt = 1.0 / hz
+        zeros = plan_reg.new_zeros(bs, M, 1, 2)
+        ego_cat = torch.cat([zeros, plan_reg], dim=-2)
+        ego_yaw = traj_yaw(ego_cat, self.ego_start_yaw, static_dis_thresh)[..., 1:]          # (bs, M, T) 종전 get_yaw 규칙
+        off = self.rescore_ego_offset
+        ego_xy = plan_reg + off * torch.stack([torch.cos(ego_yaw), torch.sin(ego_yaw)], -1)  # 종전 자차 박스 중심(전방 오프셋)
+        ego_cov = box_cov(self.ego_size[0] * dim_scale, self.ego_size[1] * dim_scale, ego_yaw)
+
+        mreg = motion_reg[..., :T, :]
+        K = mreg.shape[2]
+        mcat = torch.cat([mreg.new_zeros(mreg.shape[:-2] + (1, 2)), mreg], dim=-2) + det_anchors[:, :, None, None, :2]
+        box_yaw = torch.atan2(det_anchors[..., SIN_YAW], det_anchors[..., COS_YAW])
+        ag_yaw = traj_yaw(mcat, box_yaw[..., None], static_dis_thresh)[..., 1:]              # (bs, A, K, T)
+        dims = det_anchors[..., [W, L]].clamp(max=5.0).exp()                                  # rescore 와 같은 크기 복원
+        ag_cov = box_cov(dims[..., 0, None, None], dims[..., 1, None, None], ag_yaw)
+        valid = (det_confidence >= score_thresh).to(plan_reg.dtype)
+        p = motion_cls / motion_cls.sum(-1, keepdim=True).clamp_min(1e-12)
+        w = (det_confidence * valid)[..., None] * p                                           # (bs, A, K)
+        w = w[..., None].expand(-1, -1, -1, T)
+        sig = sigma_v * dt * torch.arange(1, T + 1, dtype=plan_reg.dtype, device=plan_reg.device)
+        P = splat_collision_prob(ego_xy, ego_cov, mcat[..., 1:, :], ag_cov, w, sig)            # (bs, M, T)
+        # 분석: P[b, m, t] = 모드 m 자차 상자가 시점 t 에 (검출 점수 × 운동 모드 확률 가중) 에이전트 Gaussian 과 겹칠 확률(def:splat 의 P_m(t)).
+        # 분석:   σ_u(t) = sigma_v · t · Δt (최종 nuScenes σ_v = 0 → 위치 불확실성 없음). Pm = max_t P (가장 위험한 시점).
+        Pm = P.max(-1).values
+        plan_cls = torch.nn.functional.logsigmoid(plan_cls) + penalty * torch.log((1.0 - Pm).clamp_min(1e-6))  # 수정(2026-11-10): 검토 — #이전 plan_cls + penalty * log(1−P)
+        self._splat_last_P = Pm.detach()   # 진단용(값에 영향 없음)
+        return plan_cls, torch.zeros(bs, dtype=torch.bool, device=plan_cls.device)
+
     def rescore_speed(self, speed_dict, det_output, motion_output):
+        if self.rescore_mode == "splat":  # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(가)" — 속도 앵커 경로는 미지원(조용히 box 로 바꾸지 않음)
+            raise NotImplementedError("rescore_mode='splat' 은 시간 앵커(temp, 2hz) 경로만 지원한다(rescore_speed 미지원)")
         det_classification = det_output["classification"][-1].sigmoid()
         det_anchors = det_output["prediction"][-1]
         det_confidence = det_classification.max(dim=-1).values

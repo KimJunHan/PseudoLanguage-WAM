@@ -25,6 +25,13 @@ except:
 __all__ = ["SparseDetector"]
 
 
+# 분석: (2026-12-01, 주석만 추가) 최상위 모델(등록 이름 DETECTORS 'SparseDetector', config 키 model) = 학위논문 §5.4 '학생 모델: 모듈별 학습과 추론'.
+# 분석: 흐름: img (B, 6 캠, 3, H, W) → extract_feat: img_backbone(mmdet ResNet) → img_neck(mmdet FPN, neck_dtype 'bf16') →
+# 분석:   feature_maps(다중 척도 리스트, DeformableFeatureAggregation 입력) [+ 학습 때 depth_branch DenseDepthNet 보조 깊이, §4.6 손실]
+# 분석:   → _maybe_load_qwen_cache: 파이프라인이 읽어 둔 교사 토큰 qwen_hidden (B,1,L,1536)→(B,L,1536) bf16 → data(metas)
+# 분석:   → head(SparseHead → onedecoder_head = SparseOneDecoder) → 학습: head.loss / 추론: head.post_process(plan_decoder 선택).
+# 분석: 최종 경로: bev_encoders=None(LiDAR·레이더 BEV 융합 없음 — 그것은 비교 모델 token_lidar/token_radar), qwen_cache_dir 은 config 의
+# 분석:   data/<데이터셋>/laq_cache, NAVSIM 추론은 reset_bank_on_scene_change=True(장면 경계에서 시간 뱅크 초기화).
 @DETECTORS.register_module()
 class SparseDetector(BaseDetector):
     def __init__(

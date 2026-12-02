@@ -1,0 +1,5 @@
+# 수정(2026-11-16): make_smoke_split.py 생성(v1.1 navtest 에서 seed=0 무작위 50 token) — 스모크 전용
+defaults:
+  - scene_filter: navtest_smoke50
+
+data_split: test

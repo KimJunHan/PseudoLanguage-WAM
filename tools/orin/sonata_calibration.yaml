@@ -1,0 +1,14 @@
+# 수정(2026-11-19): 새 파일 — 실차(소나타) 6 카메라 보정 틀. 값은 비어 있으며 Bench2Drive 기본값을 쓰려면 이 파일을 지정하지 않는다.
+#   카메라마다 lidar2img(4x4, 16 값) 를 직접 주거나 lidar2cam(4x4) + cam2img(3x3 CameraInfo K 또는 4x4) 를 준다.
+#   좌표계: lidar = 모델 기준(x 오른쪽, y 앞, z 위; 자차 원점에서 x 뒤 0.39 m, 위 1.84 m 가 B2D 기본), cam = OpenCV(x 오른쪽, y 아래, z 앞).
+#   영상은 1600x900 로 들어와야 한다(모델 전처리가 0.4 배 축소 → 640x352 자름). 다른 해상도 카메라는 노드 앞단에서 리사이즈·크롭할 것.
+#   생성 도구: hipad_ros2.core.calib_b2d.lidar2cam_from_mount(x, y_right, z, yaw_deg) — CARLA 식 장착 좌표에서 lidar2cam 을 만든다.
+image_w: 1600
+image_h: 900
+# lidar2ego: [0,1,0,-0.39, -1,0,0,0, 0,0,1,1.84, 0,0,0,1]
+# CAM_FRONT:       {lidar2cam: [...16...], cam2img: [fx,0,cx, 0,fy,cy, 0,0,1]}
+# CAM_FRONT_LEFT:  {lidar2cam: [...], cam2img: [...]}
+# CAM_FRONT_RIGHT: {lidar2cam: [...], cam2img: [...]}
+# CAM_BACK:        {lidar2cam: [...], cam2img: [...]}
+# CAM_BACK_LEFT:   {lidar2cam: [...], cam2img: [...]}
+# CAM_BACK_RIGHT:  {lidar2cam: [...], cam2img: [...]}

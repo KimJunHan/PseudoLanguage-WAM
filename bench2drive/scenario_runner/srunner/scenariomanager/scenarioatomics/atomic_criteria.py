@@ -1591,8 +1591,13 @@ class RouteCompletionTest(Criterion):
             self._traffic_event.set_dict({'route_completed': self.actual_value})
             self._traffic_event.set_message("Agent has completed {} of the route".format(self.actual_value))
 
+            # 수정(2026-11-20): 주차 시나리오(ParkingEnter)가 경로 끝에서 완료 판정을 잠시 보류할 수 있게 블랙보드 게이트 추가.
+            #   AC_HoldRouteCompletion 이 참이면 거리 조건이 맞아도 SUCCESS 를 내지 않는다(시나리오가 주차 완료·시간 초과 때 거짓으로 되돌림).
+            #   기존 시나리오/경로는 이 변수를 쓰지 않으므로 동작이 같다(AC_SwitchWrongDirectionTest 와 같은 패턴).
+            hold = py_trees.blackboard.Blackboard().get('AC_HoldRouteCompletion')
             if self.actual_value > self.PERCENTAGE_THRESHOLD \
-                    and location.distance(self.target_location) < self.DISTANCE_THRESHOLD:
+                    and location.distance(self.target_location) < self.DISTANCE_THRESHOLD \
+                    and not hold:
                 self.test_status = "SUCCESS"
                 self.actual_value = 100
 

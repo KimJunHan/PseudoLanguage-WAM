@@ -24,8 +24,17 @@ class SparseBox3DRefinementModule(BaseModule):
         refine_yaw=False,
         with_cls_branch=True,
         with_quality_estimation=False,
+        vz_mode="free",
     ):
         super(SparseBox3DRefinementModule, self).__init__()
+        # 수정(2026-11-09): NAVSIM 1단계 발산 근본 원인(docs/navsim_s1_divergence_20261109.md §11) — VZ(z 속도, 색인 10)는
+        #   GT·손실·정합 비용 어디에도 없다(reg 를 det_reg_weights 길이 10 으로 자름). 그래서 refine 출력이 층·프레임마다
+        #   "delta/dt + 이전 VZ" 로 누적되는 자유 잠재 변수가 되고, NAVSIM 에서는 |VZ| 중앙값 4.6~6.0 m/s(nuScenes 0.78)로 커져
+        #   anchor_projection 의 z 이동과 det_anchor_encoder.vel_fc 입력을 통해 기울기를 증폭한다.
+        #   vz_mode="zero": VZ 를 항상 0 으로 둔다(NAVSIM 원 GT vz 는 |vz| p99 0.02 m/s, 최대 1.04 m/s → 물리적으로 0 에 해당).
+        #   "free" = 종전 동작(기본값, nuScenes·B2D 무변경).
+        assert vz_mode in ("free", "zero"), vz_mode
+        self.vz_mode = vz_mode
         self.embed_dims = embed_dims
         self.output_dim = output_dim
         self.num_cls = num_cls
@@ -87,6 +96,9 @@ class SparseBox3DRefinementModule(BaseModule):
             translation = torch.transpose(output[..., VX:], 0, -1)
             velocity = torch.transpose(translation / time_interval, 0, -1)
             output[..., VX:] = velocity + anchor[..., VX:]
+            if self.vz_mode == "zero" and self.output_dim > VZ:
+                # 수정(2026-11-09): VZ 를 0 으로(제자리 대입 대신 새 텐서 — autograd 가 저장한 값 보존). VZ 행 가중치는 기울기 0.
+                output = torch.cat([output[..., :VZ], torch.zeros_like(output[..., VZ:VZ + 1]), output[..., VZ + 1:]], dim=-1)
 
         if return_cls:
             assert self.with_cls_branch, "Without classification layers !!!"

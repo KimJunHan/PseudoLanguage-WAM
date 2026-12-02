@@ -252,6 +252,11 @@ class Bench2DriveDataset(Dataset):
 
         with open(self.map_file, 'rb') as f:
             self.map_infos = pickle.load(f)
+        # 수정(2026-11-12): 데이터 로더 병목의 근본 원인 제거 — get_map_info 가 표본마다 "4 차선 종류 × 도시의 모든 차선"
+        #   파이썬 루프로 np.linalg.norm·np.min 을 불러(Town12/13 = 차선 3.7 만/4.5 만) 표본당 CPU 약 750 ms 중 대부분을 썼다.
+        #   도시별 표본점 배열을 여기서(워커 fork 전) 한 번 이어 붙여 두고, 표본마다 거리 계산은 한 번에 한다(_near_lane_indices).
+        #   큰 numpy 배열 몇 개뿐이라 워커에서 COW 페이지 복제가 생기지 않는다. 출력은 원본과 비트 단위로 같다.
+        self._lane_near_cache = {town: self._build_lane_near_cache(town) for town in self.map_infos}
 
         if pipeline is not None:
             self.pipeline = Compose(pipeline)
@@ -992,6 +997,59 @@ class Bench2DriveDataset(Dataset):
 
         return anns_results
 
+    def _build_lane_near_cache(self, town):
+        # 수정(2026-11-12): get_map_info 거리 선별용 도시별 사전 계산.
+        #   대상 = 종류가 map_element_class 의 키와 같은(원본 비교식 lane_type == lane_types[idx]) 차선만, 원래 번호 오름차순.
+        #   - pts: 그 차선들의 lane_sample_points[:, 0:2] 를 순서대로 이어 붙인 배열(dtype 은 np.concatenate 결과 그대로 —
+        #     float32 이면 원본과 마찬가지로 ego_xy(float64) 와의 뺄셈에서 float64 로 정확히 올라가므로 거리 값이 원본과 같다).
+        #   - starts: 차선별 시작 위치(np.minimum.reduceat 용). 표본점 0 개 차선은 reduceat 이 옆 차선 값을 돌려주고, 원본은 종류와
+        #     무관하게 np.min ValueError 로 멈췄다 → 조용히 빼지 않고 여기서 ValueError(검토 B). 현재 b2d_map_infos.pkl 에는 없다.
+        #   - 차선 dtype 이 섞이면 이어 붙일 때 올림 변환으로 원본 거리와 달라질 수 있다 → 도시 안 dtype 이 하나가 아니면 ValueError(검토 B).
+        #   - codes: map_element_class 키 순서상의 종류 번호. 해당 종류 차선이 0 개인 도시는 그 번호가 없을 뿐(빈 선택).
+        map_info = self.map_infos[town]
+        lane_types = map_info['lane_types']
+        lane_sample_points = map_info['lane_sample_points']
+        class_names = list(self.map_element_class.keys())
+        sel, codes, pts, lens, n_empty = [], [], [], [], 0
+        dtypes = set()
+        for idx in range(len(lane_sample_points)):
+            if len(lane_sample_points[idx]) == 0:  # 종류와 무관하게 원본은 여기서 멈췄다
+                n_empty += 1
+                continue
+            code = next((c for c, name in enumerate(class_names) if name == lane_types[idx]), None)
+            if code is None:
+                continue
+            p = np.asarray(lane_sample_points[idx])[:, 0:2]
+            dtypes.add(p.dtype)
+            sel.append(idx)
+            codes.append(code)
+            pts.append(p)
+            lens.append(len(p))
+        if n_empty:
+            raise ValueError(f'{town}: 표본점 0 개 차선 {n_empty} 개 — 지도 데이터 원천 확인 필요(원본 코드도 np.min ValueError)')
+        if len(dtypes) > 1:
+            raise ValueError(f'{town}: 차선 dtype 이 섞여 있다 {sorted(map(str, dtypes))} — 이어 붙이면 거리 계산 정밀도가 원본과 달라진다')
+        if sel:
+            pts = np.ascontiguousarray(np.concatenate(pts))
+            starts = np.concatenate([[0], np.cumsum(lens)[:-1]]).astype(np.intp)
+        else:
+            pts = np.zeros((0, 2), dtype=np.float64)
+            starts = np.zeros((0,), dtype=np.intp)
+        return dict(pts=pts, starts=starts, idx=np.asarray(sel, dtype=np.intp), codes=np.asarray(codes, dtype=np.intp))
+
+    def _near_lane_indices(self, town, ego_xy, max_distance):
+        # 수정(2026-11-12): 원본 루프의 "np.min(np.linalg.norm(points[:, 0:2] - ego_xy, axis=-1)) < max_distance" 를
+        #   이어 붙인 배열에 한 번에 적용(같은 식·같은 dtype 이라 각 거리 값이 원본과 비트 단위로 같고, 최소값도 같다).
+        #   반환 = (가까운 차선 원래 번호 오름차순, 그 차선들의 종류 번호).
+        cache = self._lane_near_cache.get(town)
+        if cache is None:  # map_infos 가 생성 뒤 바뀐 경우 대비(현 코드 경로에는 없음)
+            cache = self._lane_near_cache[town] = self._build_lane_near_cache(town)
+        if len(cache['idx']) == 0:
+            return cache['idx'], cache['codes']
+        distance = np.linalg.norm(cache['pts'] - ego_xy, axis=-1)
+        near = np.minimum.reduceat(distance, cache['starts']) < max_distance
+        return cache['idx'][near], cache['codes'][near]
+
     def get_map_info(self, index):
         polylines = []
         gt_labels = []
@@ -1015,16 +1073,16 @@ class Bench2DriveDataset(Dataset):
             lane_ids = map_info['lane_ids']
             lane_topos = map_info['lane_topos']
 
+            # 수정(2026-11-12): 거리 선별을 표본당 한 번만 계산(_near_lane_indices). 종류별 방문 순서(키 순서 → 차선 번호 오름차순)는 원본과 같다.
+            near_idx, near_codes = self._near_lane_indices(ann_info['town_name'], ego_xy, max_distance)
             # Center, Solid, SolidSolid, Broken, BrokenSolid, SolidBroken, NONE
-            for lane_type in self.map_element_class.keys():
+            for type_code, lane_type in enumerate(self.map_element_class.keys()):
                 all_lane_list = []
                 all_lane_id_list = []
                 all_lane_target_id = []
 
-                for idx in range(len(lane_sample_points)):
-                    single_sample_points = lane_sample_points[idx]
-                    distance = np.linalg.norm((single_sample_points[:, 0:2] - ego_xy), axis=-1)
-                    if np.min(distance) < max_distance and lane_type==lane_types[idx]:
+                for idx in near_idx[near_codes == type_code].tolist():  # 수정(2026-11-12): 이전 = 모든 차선 순회 + 차선마다 norm/min 뒤 종류 비교
+                    if True:  # 수정(2026-11-12): 원본 조건(거리 < max_distance 그리고 종류 일치)은 위 선별로 대체, 아래 본문은 원본 그대로
                         if lane_type == "Center":
                             all_lane_list.append([copy.deepcopy(lane_points[idx])])
                         else:
@@ -1061,13 +1119,9 @@ class Bench2DriveDataset(Dataset):
                             gt_labels.append(gt_label)
                             polylines.append(LineString(points_in_lidar_range))
         else:
-            chosed_idx = []
-            # Center, Solid, SolidSolid, Broken, BrokenSolid, SolidBroken, NONE
-            for idx in range(len(lane_sample_points)):
-                single_sample_points = lane_sample_points[idx]
-                distance = np.linalg.norm((single_sample_points[:, 0:2] - ego_xy), axis=-1)
-                if np.min(distance) < max_distance:
-                    chosed_idx.append(idx)
+            # 수정(2026-11-12): 같은 거리 선별을 한 번에 계산. 원본은 모든 차선을 거리로 고른 뒤 map_element_class 에 없는 종류를
+            #   아래에서 건너뛰었다 — 캐시는 그 종류만 담으므로 결과 차선·순서(번호 오름차순)가 같다. 아래 종류 검사는 원본 그대로 둔다.
+            chosed_idx = self._near_lane_indices(ann_info['town_name'], ego_xy, max_distance)[0].tolist()
 
             for idx in chosed_idx:
                 if not lane_types[idx] in self.map_element_class.keys():

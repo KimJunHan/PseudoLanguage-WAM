@@ -1,0 +1,73 @@
+# 신규(2026-11-23): EC 일관성 선택 navtest/navhard 적용 결과 비교·정합 검사 — 신규 파일. 선택·튜닝 없음(보고 전용).
+"""navtest: 시드마다 full_s{s}_safetyfilter(기존 최종) vs full_s{s}_safetyfilter_ec(새) 공식 CSV(average_all_frames 행과 token 별 점수).
+  정합 검사: 자기 선택·직전 token 선택이 둘 다 기존과 같은 token 은 두 CSV 의 하위 점수·score 가 같아야 한다(다르면 오류).
+  3 시드 평균 token 점수의 로그 단위(136) 짝지은 부트스트랩 10,000 회. navhard: navhard_epdms.txt 의 합산 EPDMS 를 옮겨 적는다.
+사용: $NAVSIM_PY tools/navsim/ec_consistency/compare_csv.py --ev evaluation/grpo_navsim_safe_20261116 --seeds 0 1 2 --out <json>
+"""
+import argparse
+import glob
+import json
+import os
+import pickle
+import re
+
+import numpy as np
+import pandas as pd
+
+COLS = ["no_at_fault_collisions", "drivable_area_compliance", "driving_direction_compliance", "traffic_light_compliance", "ego_progress",
+        "time_to_collision_within_bound", "lane_keeping", "history_comfort", "two_frame_extended_comfort", "score"]
+
+
+def csv_of(d):
+    fs = sorted(glob.glob(os.path.join(d, "epdms", "*.csv")))
+    if len(fs) != 1:
+        raise RuntimeError(f"{d}: CSV {len(fs)} 개")
+    df = pd.read_csv(fs[0])
+    avg = df[df["token"] == "average_all_frames"].iloc[0]
+    return df[df["token"] != "average_all_frames"].set_index("token"), avg
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ev", required=True)
+    ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    ap.add_argument("--infos", default="data/infos/navsim_20261019/navsim_navtest.pkl")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    rep = {"navtest": {}, "navhard": {}}
+    olds, news = [], []
+    for s in a.seeds:
+        o, oa = csv_of(os.path.join(a.ev, f"full_s{s}_safetyfilter"))
+        n, na = csv_of(os.path.join(a.ev, f"full_s{s}_safetyfilter_ec"))
+        pk = np.load(os.path.join(a.ev, f"full_s{s}_safetyfilter_ec", "picks.npz"))
+        same = pk["new"] == pk["safetyfilter"]
+        sm = dict(zip(pk["tokens"].astype(str), same))
+        keep = [t for t, p in zip(pk["tokens"].astype(str), pk["prev"].astype(str)) if sm[t] and (p == "" or sm[p])]
+        oo, nn = o.loc[keep, COLS].to_numpy(float), n.loc[keep, COLS].to_numpy(float)
+        if not np.array_equal(np.isnan(oo), np.isnan(nn)) or not np.allclose(np.nan_to_num(oo), np.nan_to_num(nn), atol=1e-12, rtol=0):
+            raise RuntimeError(f"s{s}: 선택이 같은 token {len(keep)} 의 점수가 기존 CSV 와 다르다")
+        rep["navtest"][f"s{s}"] = dict(old={c: float(oa[c]) * 100 for c in COLS}, new={c: float(na[c]) * 100 for c in COLS},
+                                       switch=float((~same).mean()), consistency_checked_tokens=len(keep))
+        olds.append(o["score"]); news.append(n.loc[o.index, "score"])
+        hn = os.path.join(a.ev, f"full_s{s}_navhard_safetyfilter_ec", "epdms", "navhard_epdms.txt")
+        ho = os.path.join(a.ev, f"full_s{s}_navhard_safetyfilter", "epdms", "navhard_epdms.txt")
+        g = lambda f: float(re.search(r"\(combined\) = ([0-9.]+)", open(f).read()).group(1)) * 100 if os.path.exists(f) else None
+        rep["navhard"][f"s{s}"] = dict(old=g(ho), new=g(hn))
+    O = pd.concat(olds, axis=1).mean(1)
+    N = pd.concat(news, axis=1).mean(1)
+    infos = pickle.load(open(a.infos, "rb"))["infos"]
+    lg = {x["navsim_token"]: x["log_name"] for x in infos if x.get("is_eval_frame")}
+    g = np.unique([lg[t] for t in O.index], return_inverse=True)[1]
+    d = (N - O).to_numpy()
+    G = g.max() + 1
+    sd, sn = np.bincount(g, d, G), np.bincount(g, None, G)
+    r = np.random.default_rng(0)
+    m = np.array([(w * sd).sum() / (w * sn).sum() for w in (np.bincount(r.integers(0, G, G), minlength=G) for _ in range(10000))])
+    rep["navtest"]["seed_mean"] = dict(old=float(O.mean() * 100), new=float(N.mean() * 100), delta=float(d.mean() * 100),
+                                       ci95=[float(np.percentile(m, 2.5) * 100), float(np.percentile(m, 97.5) * 100)], frac_le0=float((m <= 0).mean()))
+    json.dump(rep, open(a.out, "w"), indent=1, ensure_ascii=False)
+    print(json.dumps(rep, indent=1, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

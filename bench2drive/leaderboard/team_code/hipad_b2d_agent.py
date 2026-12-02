@@ -562,6 +562,11 @@ class SparseAgent(autonomous_agent.AutonomousAgent):
         )
 
         # control
+        # 분석: (2026-12-01, 주석만 추가) 계획 → 제어 연결(학위논문 §7.3 'Bench2Drive: 학습 흐름과 GRPO', 폐쇄 루프 DS 식 (eq:ds) §8.1.2).
+        # 분석:   pred_temp_traj = 'plan_speed_5hz'(속도 구간별 5 Hz 시간 궤적, 자차 속도 구간 앵커) — PID 종방향(목표 속도),
+        # 분석:   pred_spat_traj = 'plan_spat_2m'(2 m 간격 공간 경유점) — PID 횡방향(조향 조준점). 둘 다 SparsePlanDecoder.decode 출력 (T, 2).
+        # 분석:   PIDController.control_pid(pid_controller.py) → steer/throttle/brake, 아래에서 throttle ≤ 0.75 로 자르고 brake < 0.05 는 0.
+        # 분석:   최종 220 경로 평가는 LaQTeacherSparseAgent(hipad_b2d_laq_teacher_agent.py)가 이 run_step 을 그대로 물려받는다(교사 토큰만 주입).
         plan_temp_name = 'plan_speed_5hz'  # 'plan_temp_5hz'
         plan_spat_name = 'plan_spat_2m'
 

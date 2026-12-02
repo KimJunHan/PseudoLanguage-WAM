@@ -186,9 +186,18 @@ class RouteScenario(BasicScenario):
         available_parking_locations = []
         map_name = self.map.name.split('/')[-1]
         available_parking_locations = getattr(parked_vehicles, map_name, [])
+        # 수정(2026-11-20, 주차 시나리오 폐루프 검토 뒤): 원본은 parked_vehicles 모듈의 **전역 리스트 자체**를 쓰고 아래 순회·spawn 에서 remove() 하므로
+        #   한 프로세스에서 경로를 이어 돌리면 2번째 경로부터 목록이 줄어든다(순회 중 삭제라 경로 밖 항목은 절반만 지워지고, 생성한 메시는 영구 삭제).
+        #   주차 평가(HIPAD_PV_LIST_COPY=1)에서는 복사본을 쓰고 순회도 복사본으로 하여 경로마다 전체 목록에서 시작한다.
+        #   기본(미설정)은 공식 Bench2Drive 벤치마크와 같은 동작을 유지한다(정적 주차차 수가 바뀌면 공식 결과와 비교가 어긋남).
+        if os.environ.get("HIPAD_PV_LIST_COPY", "0") == "1":
+            available_parking_locations = [dict(e) for e in available_parking_locations]
+            iter_list = list(available_parking_locations)
+        else:
+            iter_list = available_parking_locations
 
         # Exclude parking slots that are too far from the route
-        for slot in available_parking_locations:
+        for slot in iter_list:
             slot_transform = carla.Transform(
                 location=carla.Location(slot["location"][0], slot["location"][1], slot["location"][2]),
                 rotation=carla.Rotation(slot["rotation"][0], slot["rotation"][1], slot["rotation"][2])

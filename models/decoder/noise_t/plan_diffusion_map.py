@@ -50,8 +50,47 @@
 #     법선에 s_l = norm_scale[1]:  Σ_m = s_f² û ûᵀ + s_l² n nᵀ → p = s_f D û = (û_x, κ û_y), q = s_l D n = (n_x/κ, n_y), κ = s_0/s_1.
 #     û = (±1, 0)(차선이 정확히 전진축)이면 Σ_n = I 가 정확하다(eps = z, 등방과 같음) — 종전 축의 성질을 그대로 옮긴 것.
 #     (2) 경계 자르기·지도 기억·시점 추출·selective 의 eps = z 대안은 좌표축과 무관해 바뀌지 않는다.
+#   (5) 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(나)" — noise_mode="splat"(기본 "segment" = 위 (1)(2) 그대로, 비트 동일).
+#     지도 요소를 "가장 가까운 선분 하나" 대신 점수 가중 Gaussian 혼합으로 펼쳐(splat) 잡음 타원 방향·혼합 비율·경계 감쇠를 정한다.
+#     공용 함수 models/common/gaussian_splat.py (식 (4) 폴리라인 능선, soft_boundary_fraction).
+#     ① 방향·선택(1 대체): 점수 c ≥ score_thr 인 차선 클래스(lane_class_ids) 인스턴스의 폴리라인 점마다 Gaussian
+#        Σ_i = s_i² u_i u_iᵀ + σ⊥² n_i n_iᵀ (s_i = 예측 폴리라인 점 간격, 접선 u_i), 가중치 c·(정규화 → 곧은 선 능선 높이 = c).
+#        경유점 평균점 m 에서 인스턴스별 능선 ρ_m(m) 을 합집합 확률로 합쳐 α(m) = 1 − Π_m (1 − ρ_m) ∈ [0, 1) 를 "이 자리 지도를 믿을 확률"로,
+#        구조 텐서 J = Σ_i ω_i k_i u_i u_iᵀ 의 주고유벡터 ū = (cos θ, sin θ), θ = ½ atan2(2J_xy, J_xx − J_yy) 를 차선 방향으로 쓴다.
+#        확률 α 로 ū 회전 타원(1 과 같은 _aniso_cov — 29/13 m 크기 그대로), 1 − α 로 전방축 타원(eps = z): Σ = α Σ_aligned(ū) + (1 − α) Σ_ego
+#        (selective(②) 의 c 를 α 로 바꾼 것 — 같은 r 난수 흐름). search_radius 하드 경계가 없어지고 지도에서 멀어질수록 α → 0 으로
+#        전방축 타원에 연속적으로 돌아간다. 이 모드는 selective=True 전용(선택적 혼합이 정의).
+#        σ⊥ = splat_sigma(None → search_radius/2 = 1.75 m): 종전 하드 탐색 반경(차로 폭 3.5 m)을 Gaussian 의 2σ 로 둔 것
+#        (반경 3.5 m 에서 능선 exp(−2) = 0.14, 차로 중앙(1.75 m)에서 구분선 하나당 exp(−0.5) = 0.61). 새 조정값 없음.
+#     ② 경계 감쇠(2 대체): 점수 ≥ score_thr 인 경계(boundary_class_ids) 선분 중 변위 ray(평균점 → x_t)가 앞쪽(s > 0)에서 가로지르는
+#        가장 가까운 splat_walls(3) 개를 골라, 경계 Gaussian 단면(같은 σ = splat_sigma)의 평균점 쪽 절반을 지나간 비율 q_r 로
+#        투과율 T(s) = Π_r (1 − c_r q_r(s)) 를 만들고 남길 변위 비율 f = ∫_0^1 T ds (오른쪽 Riemann 합, splat_quad = 32 점)
+#        − (1 − T(1))·boundary_margin/|d| 를 [0, 1] 로 자른다: x_t ← m + f·(x_t − m). 다시 뽑지 않는다(건너뛰기 없음).
+#        c = 1 경계는 경계선에서 T = 0 이고 Riemann 합이 적분 이하라 절대 넘지 않는다. c < 1 이면 (1 − c) 만큼 투과(선택적).
+#        넘는 경계가 없거나 감쇠가 0(T ≡ 1)인 점은 x_t 그대로(비트 동일). splat_walls·splat_quad 는 수치 해상도(결과 정의가 아님).
+#     기울기 규칙은 (2) 와 같다(기하 계산 no_grad·detach, 감쇠된 점 = m + f·(x_t − m)).
+#     수정(2026-11-10): 검토 — 성질 명시. (a) 경계 감쇠는 선택적이다: 점수 c 인 경계는 투과율이 (1 − c) 까지만 떨어지므로 그 경계 너머로
+#       (1 − c) 만큼의 변위 질량이 지나간다(c = 1 만 완전 차단; 종전 하드 자르기는 점수 ≥ 0.4 면 모두 완전 차단). (b) α 는 lane_class_ids
+#       (기본 (1, 2) = 구분선 + 경계) 의 모든 통과 인스턴스 능선의 합집합 확률이라, 두 선 사이(차로 중앙)에서는 가장 가까운 인스턴스 점수보다
+#       커질 수 있다(예: 0.95 두 선 → 0.82 > 0.95·e^{−1/2} = 0.58; 종전 selective 는 가장 가까운 선분 점수 하나).
+#     (c) 측정 옵션 diag_boundary_stats=True(기본 False — 값·난수·출력 불변, 켜면 .item() 동기화로 느려짐): _soft_boundary 호출마다
+#       "원래 변위가 첫 경계를 넘은 경유점 수(감쇠 전)"·"감쇠 뒤에도 넘은 경유점 수"·"그 경계 점수 합" 을 self.boundary_stats 에 누적하고
+#       500 회마다 한 줄 출력한다. train 분할 측정 예(학습 아님, GPU0 스모크 규모):
+#         python tools/train.py configs/nuscenes/v2_teacher/stage2/train_e3_nuim_frozen_percep_splat.py --work-dir results/diag_nusc_splat_20261110/bstat \
+#           --cfg-options runner.max_iters=500 model.head.onedecoder_head.plan_diffusion.diag_boundary_stats=True  (가중치 저장물은 버림)
 #   정밀도: 디코더는 fp32 구간(백본·FPN 만 fp16, stage2/train_v2.py)이고, 여기서는 지도 입력도 float32 로 바꿔 계산한다.
+# 분석: (2026-12-01, 주석만 추가) 지도 정렬 '선택적 Gaussian 잡음' 잘린 확산 = 학위논문 §4.4.2 언어 조건 잘린 확산 계획 식 (eq:plandiff),
+# 분석:   지도 정렬 잡음의 성질 = §6.2 명제 prop:mapnoise. 언어 조건은 이 모듈이 아니라 같은 디코더 계층의 qwen_attn(교사 gated cross-attn)이 준다.
+# 분석: 최종 config 값(세 데이터셋 MCMC SFT·GRPO 공통 골격): trunc_steps 50, infer_t 8, β 1e-4→0.02 선형, t_sampling='gauss'(t_std 8),
+# 분석:   selective=True(지도 점수 c 로 차선 정렬 타원/전방축 타원 혼합), noise_mode='segment'(기본, 헤더 (5) splat 잡음 모드는 최종 경로 아님).
+# 분석:   nuScenes: norm_scale (13, 29), norm_offset (−1, 27), boundary_class_ids (2,), clip_to_boundary=True, forward_axis 1.
+# 분석:   NAVSIM : norm_scale (34, 24), norm_offset (32, −1), forward_axis 0(+x 전진), 경계 자르기 켬.
+# 분석:   B2D    : norm_scale (31, 32), norm_offset (0, 16), lane_class_ids (0,1,2,3), boundary_class_ids (), clip_to_boundary=False.
+# 분석: 입력 map_memory = 직전 프레임 모델 지도 예측(PlanMapMemoryInstanceBank.plan_map_memory, detach) — 정답 지도 미사용.
+# 분석: 출력 형상은 부모와 같다: x_t (B, N_plan, T*2), t_emb (B, 1, 256). 호출부 unified_decoder.py forward 의 'plan' 쿼리 준비 구간.
 import torch
+
+from ...common.gaussian_splat import polyline_splat, union_prob, soft_boundary_fraction  # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(나)"
 
 from mmcv.cnn.bricks.registry import PLUGIN_LAYERS
 
@@ -70,7 +109,10 @@ class MapAlignedPlanTruncatedDiffusion(PlanTruncatedDiffusion):
 
     def __init__(self, *args, score_thr=0.4, lane_class_ids=(1, 2), boundary_class_ids=(2,), search_radius=3.5,
                  boundary_margin=0.1, clip_to_boundary=True, t_sampling="uniform", t_std=None, selective=False, forward_axis=1,
-                 infer_noise_broadcast=False, **kwargs):  # 수정(2026-11-09): C3 GRPO 설계 §9.1 — 추론 잡음 배치 broadcast 플래그(기본 False = 종전)
+                 infer_noise_broadcast=False,  # 수정(2026-11-09): C3 GRPO 설계 §9.1 — 추론 잡음 배치 broadcast 플래그(기본 False = 종전)
+                 noise_mode="segment", splat_sigma=None, splat_walls=3, splat_quad=32,  # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(나)" — 기본 segment = 종전
+                 diag_boundary_stats=False,  # 수정(2026-11-10): 검토 — 경계 넘음 비율 측정(헤더 (5)(c), 기본 끔)
+                 **kwargs):
         # 수정(2026-10-19): 사용자 결정 — 기존 잡음 타원을 차선 방향으로 회전(새 비율 값 없음) — anisotropy_ratio 인자 제거(넘기면 TypeError)
         super().__init__(*args, **kwargs)
         assert search_radius > 0 and boundary_margin >= 0
@@ -100,6 +142,17 @@ class MapAlignedPlanTruncatedDiffusion(PlanTruncatedDiffusion):
         #   두 번째 이후 표본이 다른 잡음). False(기본) 면 종전 동작·값 그대로. 학습(train) 분기는 이 플래그와 무관. 파이썬 속성이라
         #   state_dict 불변 — GRPO 루프가 실행 중 켠다.
         self.infer_noise_broadcast = bool(infer_noise_broadcast)
+        # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(나)" — 헤더 (5). segment(기본) 면 아래 값은 읽지 않는다(종전과 비트 동일).
+        assert noise_mode in ("segment", "splat"), noise_mode
+        self.noise_mode = noise_mode
+        self.splat_sigma = float(self.search_radius / 2.0 if splat_sigma is None else splat_sigma)
+        self.splat_walls = int(splat_walls)
+        self.splat_quad = int(splat_quad)
+        self.diag_boundary_stats = bool(diag_boundary_stats)  # 수정(2026-11-10): 검토 — 헤더 (5)(c)
+        self.boundary_stats = {"calls": 0, "points": 0, "cross_before": 0, "cross_after": 0, "conf_sum_cross": 0.0}
+        if noise_mode == "splat":
+            assert self.selective, "noise_mode='splat' 은 selective=True 전용(선택적 혼합 Σ = αΣ_aligned + (1−α)Σ_ego)"
+            assert self.splat_sigma > 0 and self.splat_walls >= 1 and self.splat_quad >= 1
 
     def _sample_t(self, B, device):
         """수정(2026-10-23): 학습 시점 t. uniform = 종전(torch.randint, 같은 난수 소비), gauss = infer_t 중심 이산 가우시안."""
@@ -136,6 +189,8 @@ class MapAlignedPlanTruncatedDiffusion(PlanTruncatedDiffusion):
     # ---------- (1) 이방성 잡음 ----------
     def _aniso_eps(self, z, mean_m, map_memory, r=None):
         """z (B,N,T,2) ~ N(0,I), mean_m (B,N,T,2) m, r (B,N,T) ~ U[0,1)(selective 일 때 선택용). 반환 eps (B,N,T,2) 정규화 공간."""
+        if self.noise_mode == "splat":   # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(나)" — 헤더 (5)①
+            return self._splat_eps(z, mean_m, map_memory, r)
         seg = self._segments(map_memory, self.lane_class_ids)
         if seg is None:
             return z
@@ -183,6 +238,85 @@ class MapAlignedPlanTruncatedDiffusion(PlanTruncatedDiffusion):
         b = px * py + qx * qy
         c = py * py + qy * qy
         return a, b, c
+
+    # ---------- (5) 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(나)" ----------
+    def _inst_weight(self, map_memory, class_ids):
+        """인스턴스 가중치 c (점수 ≥ score_thr 면 해당 클래스 최대 점수, 아니면 0) (B, M) 와 점 (B, M, P, 2). 인스턴스 없음 → None."""
+        pts = map_memory["pts"].float()
+        sc = map_memory["scores"].float()
+        if pts.shape[1] == 0:
+            return None
+        ck = (tuple(class_ids), sc.device)
+        if ck not in self._class_idx_cache:
+            self._class_idx_cache[ck] = torch.tensor(list(class_ids), dtype=torch.long, device=sc.device)
+        inst = sc.index_select(-1, self._class_idx_cache[ck]).max(-1).values
+        return pts, torch.where(inst >= self.score_thr, inst, torch.zeros_like(inst))
+
+    def _splat_eps(self, z, mean_m, map_memory, r):
+        """헤더 (5)①: 선택적 지도 splatting 으로 방향 ū·신뢰 α 를 정하고, 확률 α 로 ū 회전 타원(종전 _aniso_cov), 아니면 eps = z."""
+        iw = self._inst_weight(map_memory, self.lane_class_ids)
+        if iw is None:
+            return z
+        pts, w = iw
+        B = z.shape[0]
+        P = mean_m.reshape(B, -1, 2)                                            # (B, K, 2)
+        rho, J = polyline_splat(P, pts, w, self.splat_sigma)                    # (B, K, M), (B, K, 2, 2)
+        alpha = union_prob(rho, dim=-1)                                         # (B, K) ∈ [0, 1)
+        has = r.reshape(B, -1).to(alpha.dtype) < alpha                          # 확률 α 로 지도 정렬 타원
+        th = 0.5 * torch.atan2(2.0 * J[..., 0, 1], J[..., 0, 0] - J[..., 1, 1])  # 구조 텐서 주고유벡터 각도
+        u = torch.stack([torch.cos(th), torch.sin(th)], -1)                    # (B, K, 2)
+        a, b, c = self._aniso_cov(u)                                            # 종전과 같은 회전 타원(29/13 m)
+        l11 = a.sqrt()
+        l21 = b / l11
+        l22 = (c - l21 * l21).clamp_min(0.0).sqrt()
+        zf = z.reshape(B, -1, 2).to(u.dtype)
+        aniso = torch.stack([l11 * zf[..., 0], l21 * zf[..., 0] + l22 * zf[..., 1]], -1).to(z.dtype)
+        eps = torch.where(has[..., None], aniso, z.reshape(B, -1, 2))
+        return eps.reshape(z.shape)
+
+    def _soft_boundary(self, mean_m, x_m, map_memory):
+        """헤더 (5)②: 반환 f (B,N,T) 남길 변위 비율, att (B,N,T) bool(감쇠 있음). 경계 인스턴스 없음 → None."""
+        seg = self._segments(map_memory, self.boundary_class_ids)
+        if seg is None:
+            return None
+        A, E, valid, conf = seg
+        B = mean_m.shape[0]
+        P = mean_m.reshape(B, -1, 2)
+        D = (x_m - mean_m).reshape(B, -1, 2)                                    # 잡음 변위 (B, K, 2)
+        AP = A[:, None] - P[:, :, None]                                         # (B, K, S, 2)
+        den = _cross(D[:, :, None], E[:, None])
+        ok = den.abs() > 1e-9
+        den_s = torch.where(ok, den, torch.ones_like(den))
+        cAE = _cross(AP, E[:, None])
+        s = cAE / den_s                                                         # 변위 위 교차 비율
+        v = _cross(AP, D[:, :, None]) / den_s                                   # 경계 선분 위 비율
+        hit = ok & valid[:, None] & (s > 0) & (v >= 0) & (v <= 1)              # 앞쪽 교차(변위 끝 너머 포함 — Gaussian 꼬리)
+        delta0 = cAE.abs() / E.norm(dim=-1).clamp_min(1e-12)[:, None]           # 평균점 → 경계 직선 거리 (B, K, S)
+        R = min(self.splat_walls, s.shape[-1])
+        s_m = torch.where(hit, s, torch.full_like(s, float("inf")))
+        neg, idx = (-s_m).topk(R, dim=-1)                                       # 가장 먼저 만나는 R 개
+        s_sel = -neg
+        h_sel = torch.isfinite(s_sel)
+        c_sel = torch.where(h_sel, torch.gather(conf[:, None].expand_as(s), 2, idx), torch.zeros_like(s_sel))
+        d_sel = torch.gather(delta0, 2, idx)
+        s_sel = torch.where(h_sel, s_sel, torch.ones_like(s_sel))
+        f_int, T1 = soft_boundary_fraction(s_sel, d_sel, c_sel, self.splat_sigma, self.splat_quad)
+        dn = D.norm(dim=-1).clamp_min(1e-12)
+        f = (f_int - (1.0 - T1) * self.boundary_margin / dn).clamp(0.0, 1.0)
+        att = T1 < 1.0
+        if self.diag_boundary_stats:  # 수정(2026-11-10): 검토 — 헤더 (5)(c) 측정(값에 영향 없음)
+            first = h_sel[..., 0] & (s_sel[..., 0] <= 1.0)                      # 감쇠 전: 변위가 첫 경계를 넘음
+            after = first & (f > s_sel[..., 0])                                 # 감쇠 뒤에도 그 경계 너머
+            st = self.boundary_stats
+            st["calls"] += 1; st["points"] += int(f.numel()); st["cross_before"] += int(first.sum().item())
+            st["cross_after"] += int(after.sum().item()); st["conf_sum_cross"] += float(c_sel[..., 0][first].sum().item())
+            if st["calls"] % 500 == 0:
+                cb = max(st["cross_before"], 1)
+                print(f"[plan_diffusion 경계 측정] 호출 {st['calls']} 경유점 {st['points']} 감쇠 전 넘음 {st['cross_before'] / max(st['points'], 1):.4f} "
+                      f"감쇠 뒤 넘음 {st['cross_after'] / max(st['points'], 1):.4f}(넘던 점 중 {st['cross_after'] / cb:.4f}) "
+                      f"넘던 경계 평균 점수 {st['conf_sum_cross'] / cb:.3f}", flush=True)
+        shp = mean_m.shape[:-1]
+        return f.reshape(shp), att.reshape(shp)
 
     # ---------- (2) 경계 넘는 잡음 제거 ----------
     def _clip_boundary(self, mean_m, x_m, map_memory):
@@ -253,7 +387,10 @@ class MapAlignedPlanTruncatedDiffusion(PlanTruncatedDiffusion):
             x_t = (mean_n + s1 * eps) * self.norm_scale + self.norm_offset
             if self.clip_to_boundary:
                 with torch.no_grad():
-                    clip = self._clip_boundary(mean_m.detach().float(), x_t.detach().float(), map_memory)
+                    if self.noise_mode == "splat":  # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(나)" — 헤더 (5)② 부드러운 감쇠
+                        clip = self._soft_boundary(mean_m.detach().float(), x_t.detach().float(), map_memory)
+                    else:
+                        clip = self._clip_boundary(mean_m.detach().float(), x_t.detach().float(), map_memory)
                 if clip is not None:
                     f, crossed = clip
                     clipped = mean_m + f[..., None].to(x_t.dtype) * (x_t - mean_m)

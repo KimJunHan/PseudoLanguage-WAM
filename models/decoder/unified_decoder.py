@@ -12,6 +12,17 @@
 #     - independent_{gnn,temp_gnn,inter_gnn}=False 경로(그래프 어텐션은 항상 독립 모듈 호출)
 #     - with_supervise_ego_status=False 경로(자차 궤적 회귀: ego_decoder / ego_sampler / loss_ego_cls / loss_ego_reg)
 #   with_incremental_plan_refine 은 원래부터 어디서도 읽지 않는 키다(**kwargs 로 흡수, B2D config 에 True 로 남아 있음).
+# 분석: (2026-12-01, 주석만 추가) 통합 디코더 = 학위논문 §4.2 '전체 구조' 식 (eq:layer)·(eq:pda), §5.4.3 리프트(앵커 투영), §5.4.4 융합기, §5.4.5 디코더.
+# 분석: 등록 이름 HEADS 'SparseOneDecoder', config 키 model.head.onedecoder_head(nuScenes·NAVSIM). B2D 는 하위 클래스
+# 분석:   'SparseOneDecoderB2DSFT'(tools/b2d_mcmc_sft_register.py, 다중 묶음 SFT 정답 plan_sft_key_multi)만 다르고 forward 는 같다.
+# 분석: forward 순서: 인스턴스 뱅크(query_select ['det','map','plan','ego'] 순; det 900·map 100·plan 48·ego = EgoInstanceBank 앵커,
+# 분석:   temporal_bank/*) 에서 앵커·특징 → 앵커 인코더(query_anchors/*, 앵커→위치 임베딩)
+# 분석:   → plan 앵커를 plan_diffusion(MapAlignedPlanTruncatedDiffusion) 으로 x_t 오염 + t 임베딩 → operation_order 루프:
+# 분석:   concat(쿼리 풀 합치기) / temp_gnn·gnn·inter_gnn(어텐션) / norm·ffn / deformable(DeformableFeatureAggregation: 3D 키포인트를
+# 분석:   영상에 투영해 다중 시점 특징 표집 = 앵커 투영, §3.3.4 식 (eq:deform)) / split / qwen_attn(교사 gated cross-attn, 계층마다 1 회)
+# 분석:   / refine(과제별 회귀·분류) → 계층 6 개 반복(num_single_frame_decoder 1 + 시간 계층 5).
+# 분석: 반환 5-튜플(det, map, ego, plan, motion) 의 각 dict: 'classification'·'prediction' = 계층별 리스트(마지막 [-1] 이 최종).
+# 분석: post_process → plan_decoder.decode(SparsePlanDecoder) 가 최종 궤적 선택(plan_decoder.py 주석).
 import copy
 import numpy as np
 import torch
@@ -37,9 +48,10 @@ from typing import List, Optional
 
 from ..common.box3d import *
 from ..common.layers import linear_relu_ln, gen_sineembed_for_position
-from ..common.sync_free import const_like, gather_to_host  # 수정(2026-10-10): 동기화 제거 # 수정(2026-11-09): gather_to_host(정합 비용 일괄 전송)
+from ..common.sync_free import const_like, gather_to_host, to_device_async_many, lsa_many  # 수정(2026-11-10): 정합 일괄 H2D·스레드 정합 도우미 추가. 수정(2026-10-10): 동기화 제거 # 수정(2026-11-09): gather_to_host(정합 비용 일괄 전송)
 from .query_anchors.motion_anchor import load_motion_anchor, build_motion_anchor_encoder
 from .temporal_bank.stream_state import bank_state_keys, save_bank_state, load_bank_state, empty_bank_state  # 수정(2026-10-15): 실험 C
+from ..common.gaussian_splat import box_cov, traj_yaw, splat_collision_prob, polyline_splat, union_prob  # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(다)"
 import re  # 수정(2026-11-09): C3 GRPO §9.3 격리 전제 검사
 
 # 수정(2026-11-09): C3 GRPO §9.3 — 격리 켬일 때 학습 대상으로 허용하는 디코더 매개변수(onedecoder_head 기준 이름).
@@ -190,6 +202,10 @@ class SparseOneDecoder(BaseModule):
             #   파이썬 속성이라 state_dict 불변. GRPO 루프(tools/navsim/grpo/rollout.py)가 실행 중 켠다.
             force_stream_groups: bool = False,
             plan_grad_isolation: bool = False,
+            # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(다)" — splat 계획 손실(학습 전용). None(기본) = 종전과 비트 동일
+            #   (손실 키·값·그래프 그대로). dict(col_weight, bound_weight, dir_weight, dir_class_ids, bound_class_ids, dir_sigma, dir_static_m,
+            #   dim_scale) — 설명은 loss_plan_splat. 매개변수를 만들지 않는다(state_dict 불변).
+            plan_splat_loss: dict = None,
 
             **kwargs,
     ):
@@ -303,6 +319,16 @@ class SparseOneDecoder(BaseModule):
             self.plan_anchor_refer = plan_anchor_refer
             # 수정(2026-11-05): 사용자 지시 "MCMC SFT 확인한대로 진행" — SFT 정답은 ("temp","2hz") 한 묶음 설정에서만 정의된다(다른 묶음은 GT 를 읽어 정답이 섞이므로 금지)
             self.plan_sft_key = plan_sft_key
+            # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(다)" — 설정 검사(알 수 없는 키·빠진 키는 바로 실패)
+            self.plan_splat_loss = None
+            if plan_splat_loss is not None:
+                _keys = {"col_weight", "bound_weight", "dir_weight", "dir_class_ids", "bound_class_ids", "dir_sigma",
+                         "dir_static_m", "dim_scale"}
+                if set(plan_splat_loss.keys()) != _keys:
+                    raise ValueError(f"plan_splat_loss 키 {sorted(plan_splat_loss.keys())} != {sorted(_keys)}")
+                if tuple(self.plan_anchor_refer) != ("temp", "2hz"):
+                    raise ValueError(f"plan_splat_loss 는 plan_anchor_refer=('temp','2hz') 전용: {self.plan_anchor_refer}")
+                self.plan_splat_loss = dict(plan_splat_loss)
             if plan_sft_key is not None:
                 _types = [tuple(t) for t in self.plan_anchor_types]
                 if _types != [("temp", "2hz")] or tuple(self.plan_anchor_refer) != ("temp", "2hz"):
@@ -559,6 +585,7 @@ class SparseOneDecoder(BaseModule):
                 self.plan_instance_bank_list[bank_idx].get(batch_size, metas, feature_maps)
             # 수정(2026-10-10): 잘린 확산(A안) — 고정 k-means 앵커를 x_t 로 오염시키고 시점 임베딩을 계획 쿼리에 더한다.
             #   시간 계획 메모리(temp_plan_*)는 이전 프레임 예측(x0)이므로 오염시키지 않는다.
+            # 분석: 잘린 확산 진입점(논문 §4.4.2 식 (eq:plandiff)). plan_anchor (B, 48, T*2) → x_t, plan_t_embed (B, 1, 256) 를 계획 쿼리 특징에 더함.
             if self.plan_diffusion is not None:
                 if self.plan_diffusion_uses_map:  # 수정(2026-10-19): 지도 정렬 선택적 잡음 — 직전 프레임 지도 예측(현재 좌표로 옮김, detach)
                     plan_anchor, plan_t_embed = self.plan_diffusion(
@@ -765,6 +792,9 @@ class SparseOneDecoder(BaseModule):
             #수정: VLA-v1 — Qwen token K/V ↔ unified query Q cross-attn.
             #  metas['qwen_hidden'] (B, L, 1536) bf16, metas['qwen_mask'] (B, L) uint8.
             elif op == "qwen_attn":
+                # 분석: 교사 융합 지점(논문 §5.5.3 '융합 위치'). instance_feature (B, N, 256) 전체 쿼리 풀(det·map·plan·ego)에
+                # 분석:   QwenTokenAttn 이 Q + g⊙A 를 적용한다. _qwen_layer_idx = 현재 계층 번호(refine 횟수) → 계층별 게이트 선택.
+                # 분석:   iso(plan_grad_isolation) 는 GRPO 학습 때만 켜진다(계획 행만 기울기); 추론·SFT 에서는 아래 else 분기.
                 qh = metas.get("qwen_hidden") if isinstance(metas, dict) else None
                 #수정(2026-10-02): 조용한 skip 제거(프로젝트 절대 규칙 — Skip 금지).
                 #   종전엔 qwen_hidden 이 없으면 아무 말 없이 융합을 건너뛰었다. 그러면
@@ -1044,21 +1074,51 @@ class SparseOneDecoder(BaseModule):
         (해당 과제가 없으면 None)."""
         jobs = []
         if det_outs is not None:
+            # 수정(2026-11-10): 학습 속도 — GT 이어 붙이기·부호화·가중치는 층과 무관하므로 한 번만 만들어 6 층이 공유(값 동일).
+            det_gt = self.det_sampler.pack_gt(data["gt_labels_3d"], data["gt_bboxes_3d"],
+                                              det_outs["prediction"][0].device)
             for cls, reg in zip(det_outs["classification"], det_outs["prediction"]):
                 reg = reg[..., : len(self.det_reg_weights)]
                 jobs.append(("det", self.det_sampler, self.det_sampler.prepare(
-                    cls, reg, data["gt_labels_3d"], data["gt_bboxes_3d"])))
+                    cls, reg, data["gt_labels_3d"], data["gt_bboxes_3d"], gt=det_gt)))
         if map_outs is not None:
+            # 수정(2026-11-10): 지도 GT 도 한 번만 이어 붙여 층 간 공유(None 이면 각 층이 종전 표본별 경로).
+            map_gt = self.map_sampler.pack_gt(data["gt_map_labels"], data["gt_map_pts"],
+                                              map_outs["prediction"][0].device)
             for cls, reg in zip(map_outs["classification"], map_outs["prediction"]):
                 reg = reg[..., : len(self.map_reg_weights)]
                 jobs.append(("map", self.map_sampler, self.map_sampler.prepare(
-                    cls, reg, data["gt_map_labels"], data["gt_map_pts"])))
+                    cls, reg, data["gt_map_labels"], data["gt_map_pts"], gt=map_gt)))
         flat = gather_to_host([c for _, _, st in jobs for c in st["costs"]])  # 동기화 1 회(비용이 하나도 없으면 0 회)
         out = {"det": [] if det_outs is not None else None, "map": [] if map_outs is not None else None}
-        off = 0
+        # 수정(2026-11-10): 학습 속도 — 종전 층별 finish(표본마다 linear_sum_assignment 직렬 + pin_memory·H2D 2 회 + index_put 3 회)를
+        #   (1) 전 층·전 표본 정합 행렬을 모아 스레드 풀 정합 1 번(lsa_many), (2) 전 층 정합 인덱스를 고정 메모리 버퍼 하나로 H2D 1 회,
+        #   (3) 층별 목표를 일괄 index 대입 1 번(build) 으로 바꿨다. 각 단계는 종전과 같은 행렬·같은 인덱스·같은 값을 쓴다.
+        #   종전 경로(st["gt"] 가 None — 지원하지 않는 지도 비용 설정)는 그 층만 종전 finish 를 부른다.
+        off, mats, spans = 0, [], []
         for task, sampler, st in jobs:
             n = len(st["costs"])
-            res = sampler.finish(st, flat[off:off + n]); off += n
+            host = flat[off:off + n]; off += n
+            if st.get("gt") is None:
+                spans.append((host, None)); continue
+            m = sampler.cost_mats(st, host)
+            spans.append((len(mats), len(mats) + len(m))); mats.extend(m)
+        assigns_all = lsa_many(mats)
+        arrs, arr_spans = [], []
+        for (task, sampler, st), sp in zip(jobs, spans):
+            if sp[1] is None:
+                arr_spans.append(None); continue
+            a = sampler.index_arrays(st, assigns_all[sp[0]:sp[1]])
+            arr_spans.append((len(arrs), len(arrs) + len(a))); arrs.extend(a)
+        dev = []
+        if arrs:
+            device = next(st["gt"]["sid"].device for (_, _, st), sp in zip(jobs, spans) if sp[1] is not None)
+            dev = to_device_async_many(arrs, device)
+        for (task, sampler, st), sp, asp in zip(jobs, spans, arr_spans):
+            if asp is None:
+                res = sampler.finish(st, sp[0])
+            else:
+                res = sampler.build(st, assigns_all[sp[0]:sp[1]], dev[asp[0]:asp[1]])
             out[task].append(res + ((sampler.indices,) if task == "det" else ()))
         return out
 
@@ -1417,6 +1477,117 @@ class SparseOneDecoder(BaseModule):
         cls_weight = (gt_masks > 0).any(dim=-1).unsqueeze(1)  # (B, 1) — 미래 GT 가 전혀 없으면 손실 0
         return ref_target, cls_weight
 
+    # ---------- 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(다)" — splat 계획 손실 ----------
+    #   기준 정식화·가중치: VAD(Jiang et al., ICCV 2023) 의 세 계획 제약 — 자차-물체 충돌(PlanCollisionLoss, 가중치 1.0),
+    #   자차-경계 넘기(PlanMapBoundLoss, 1.0), 자차-차선 방향(PlanMapDirectionLoss, 0.5)
+    #   (github.com/hustvl/VAD projects/configs/VAD/VAD_base_e2e.py 287–290행, projects/mmdet3d_plugin/VAD/utils/plan_loss.py).
+    #   VAD 의 거리 문턱 hinge(1.5/3.0 m, 1.0 m, 2.0 m) 와 가장 가까운 요소 하나 대신 Gaussian splatting(models/common/gaussian_splat.py) 으로
+    #   모든 정답 요소의 연속 밀도를 쓴다(새 거리 문턱 없음). 가중치는 VAD 값을 그대로 쓴다(조정 없음). VAD 계획 회귀(L1, 1.0) 와 같은 비율이
+    #   되도록 계획 회귀 손실처럼 디코더 층마다 더한다(combine_layer_loss).
+    #   감독 모드 = 계획 회귀 손실이 감독하는 모드(정답 명령 그룹, fixed_target 또는 층별 정합) — align_sampler 로 같은 모드를 고른다.
+    #   자차 박스 = 계획 디코더 rescore 의 자차 모형(ego_size × dim_scale(1.1), 중심 = 궤적점 + 0.5 m 전방, yaw = get_yaw 규칙; yaw 는 detach).
+    #   (1) 충돌: 정답 물체(gt_bboxes_3d 중심·크기·yaw, 미래 = 중심 + 누적 gt_agent_fut_trajs)를 시점마다 Gaussian 으로 펼치고
+    #       가중치 = 정답 유효 마스크 gt_agent_fut_masks(선택적). P_t = 1 − Π_a (1 − v_at g_at), 손실 = Σ_t m_t P_t / Σ m_t (m = 계획 정답 마스크).
+    #   (2) 경계: 정답 경계(bound_class_ids, 기본 boundary=2) 폴리라인 능선(선 폭 0, 질의 공분산 = 자차 박스) — 자차 박스가 경계선에 걸친
+    #       정도(선 위 1, 맞닿음 exp(−1.5)). 손실 = Σ_t m_t (1 − Π_m (1 − ρ_m)) / Σ m_t.
+    #   (3) 방향: 정답 구분선(dir_class_ids, 기본 divider=1, VAD 와 같은 클래스) 능선(σ⊥ = dir_sigma) 의 구조 텐서 J(detach) 로
+    #       손실 = Σ_t m_t α_t (1 − hᵀJh / (|h|² tr J)) / Σ m_t  (h = 예측 궤적 step, α = 능선 합집합 확률(detach); 1 − cos² = sin² — 부호 무관,
+    #       VAD 의 |각도 차|(π 주기) 와 같은 성질). 정답 궤적 끝 변위(원점 기준) < dir_static_m(VAD 1.0 m) 이면 정지로 보고 0.
+    #       수정(2026-11-10): 검토 — 정지 판정을 VAD 와 같은 원점 기준 ‖gcum[:, -1]‖ 로(종전 끝−처음). 또 시점별로 정답 step 길이 또는
+    #       예측 step 길이(detach)가 dir_static_m / T(1.0 m / 6 = 0.167 m — 정지 문턱을 지평에 고르게 나눈 값, 새 상수 아님) 미만인 시점은
+    #       방향이 정의되지 않으므로 손실에서 뺀다(기울기 ∝ 1/|h| 폭주 방지; |h|² clamp 는 수치 보호로만 남김).
+    #   기울기: 예측 궤적 위치(충돌·경계)와 step 방향(방향)으로만 흐른다. 정답 쪽·yaw·J·α 는 상수. 새 매개변수 없음.
+    def _splat_gt(self, data, device):
+        """정답 물체 미래 Gaussian·정답 지도 폴리라인을 배치 텐서로(표본별 개수 차이는 0 가중치 칸으로 채움 — 값에 영향 없음).
+        표본별 반복·불 색인 없이 채워 넣기(pad_sequence)와 비교 연산만 쓴다(장치 동기화 없음)."""
+        from torch.nn.utils.rnn import pad_sequence
+        cfg = self.plan_splat_loss
+        T = self.ego_fut_ts
+        boxes = [b.to(device).float() for b in data["gt_bboxes_3d"]]
+        futs = [f.to(device).float() for f in data["gt_agent_fut_trajs"]]
+        fmask = [mm.to(device).float() for mm in data["gt_agent_fut_masks"]]
+        for b, f, mm in zip(boxes, futs, fmask):
+            assert f.shape[0] == b.shape[0] and mm.shape[0] == b.shape[0], "gt_agent_fut_* 와 gt_bboxes_3d 의 물체 수가 다르다"
+        bx = pad_sequence(boxes, batch_first=True)                                           # (B, A, 9)
+        fu = pad_sequence(futs, batch_first=True)[:, :, :T]                                   # (B, A, T, 2)
+        fm = pad_sequence(fmask, batch_first=True)[:, :, :T]                                  # (B, A, T) 채운 칸 = 0
+        c0 = bx[..., :2]
+        traj = torch.cat([c0[:, :, None], c0[:, :, None] + fu.cumsum(2)], 2)                 # (B, A, T+1, 2)
+        yaw = traj_yaw(traj, bx[..., YAW], 0.5)[..., 1:]                                      # rescore 와 같은 규칙
+        ag_cov = box_cov(bx[..., W, None], bx[..., L, None], yaw)
+        pts = pad_sequence([p.to(device).float()[:, 0] for p in data["gt_map_pts"]], batch_first=True)   # (B, M, P, 2) 순열 0
+        lab = pad_sequence([l.to(device) for l in data["gt_map_labels"]], batch_first=True, padding_value=-1)
+        def inst_w(class_ids):
+            w = torch.zeros(lab.shape, device=device)
+            for c in class_ids:
+                w = w + (lab == int(c)).float()
+            return w.clamp(max=1.0)
+        return dict(ag_xy=traj[:, :, 1:], ag_cov=ag_cov, ag_w=fm, bound=(pts, inst_w(cfg["bound_class_ids"])),
+                    div=(pts, inst_w(cfg["dir_class_ids"])))
+
+    def loss_plan_splat(self, cls_scores, reg_preds, fixed_target, data, gt):
+        """층마다 감독 모드 궤적을 고르고(층별 정합 규칙 그대로), 모든 층을 한 배치(L·B)로 묶어 splat 손실을 계산한다(커널 호출 수 절감).
+        반환: 층별 dict 리스트 {plan_loss_splat_col, _bound, _dir}."""
+        cfg = self.plan_splat_loss
+        ref_gt_trajs, ref_gt_masks = self.get_gt_trajs(data, self.plan_anchor_refer)
+        Ps, ms = [], []
+        for cls, reg in zip(cls_scores, reg_preds):
+            ref_pred_cls, ref_pred_reg = self.get_pred_trajs(cls, reg, self.plan_anchor_refer)
+            if fixed_target is None:
+                _, ref_target, _, _, _, _ = self.plan_sampler.sample(
+                    ref_pred_cls, ref_pred_reg, ref_gt_trajs, ref_gt_masks, data)
+            else:
+                ref_target = fixed_target[0]
+            _, _, _, best_reg, _, gmask = self.align_sampler.sample(
+                ref_pred_cls, ref_pred_reg, ref_gt_trajs, ref_gt_masks, data, ref_target)
+            Ps.append(best_reg[:, 0].float().cumsum(dim=-2))                         # (B, T, 2) 감독 모드 누적 궤적
+            ms.append(gmask[:, 0].float())
+        Lr = len(Ps)
+        P = torch.cat(Ps, 0)                                                          # (L·B, T, 2) — 층 순서로 이어 붙임
+        m = torch.cat(ms, 0)
+        LB, T, _ = P.shape
+        B = LB // Lr
+        rep = lambda x: x.repeat((Lr,) + (1,) * (x.dim() - 1))                        # 정답 쪽을 층 수만큼 반복
+        pdec = self.plan_decoder
+        with torch.no_grad():
+            yaw = traj_yaw(torch.cat([P.new_zeros(LB, 1, 2), P.detach()], 1), pdec.ego_start_yaw, 0.5)[:, 1:]
+        ego_c = P + pdec.rescore_ego_offset * torch.stack([torch.cos(yaw), torch.sin(yaw)], -1)
+        ego_cov = box_cov(pdec.ego_size[0] * cfg["dim_scale"], pdec.ego_size[1] * cfg["dim_scale"], yaw)   # (L·B, T, 2, 2)
+        # (1) 충돌
+        if gt["ag_xy"].shape[1] > 0:
+            pc = splat_collision_prob(ego_c[:, None], ego_cov[:, None], rep(gt["ag_xy"])[:, :, None],
+                                      rep(gt["ag_cov"])[:, :, None], rep(gt["ag_w"])[:, :, None], None)[:, 0]   # (L·B, T)
+        else:
+            pc = P.new_zeros(LB, T) + 0.0 * P.sum()
+        # (2) 경계
+        bpts, bw = gt["bound"]
+        rho_b, _ = polyline_splat(ego_c, rep(bpts), rep(bw), 0.0, query_cov=ego_cov)  # (L·B, T, Mb)
+        pb = union_prob(rho_b, dim=-1)
+        # (3) 방향
+        dpts, dw = gt["div"]
+        with torch.no_grad():
+            rho_d, J = polyline_splat(P.detach(), rep(dpts), rep(dw), float(cfg["dir_sigma"]))
+            alpha = union_prob(rho_d, dim=-1)                                         # (L·B, T)
+            Jn = J / (J[..., 0, 0] + J[..., 1, 1]).clamp_min(1e-12)[..., None, None]
+            gcum = ref_gt_trajs.float().cumsum(dim=-2)
+            moving = rep((torch.linalg.norm(gcum[:, -1], dim=-1) >= cfg["dir_static_m"]).float())  # 수정(2026-11-10): 검토 — VAD 와 같은 원점 기준. #이전 ‖gcum[:, -1] − gcum[:, 0]‖
+            step_min = float(cfg["dir_static_m"]) / T                                    # 수정(2026-11-10): 검토 — 시점별 step 마스크 문턱(위 설명)
+            gstep = rep(torch.linalg.norm(ref_gt_trajs.float(), dim=-1))                 # 정답 step 길이 (L·B, T)
+        h = P - torch.cat([P.new_zeros(LB, 1, 2), P[:, :-1]], 1)
+        hh = (h * h).sum(-1).clamp_min(1e-4)                                          # 수치 보호(아래 step 마스크가 실제 처리)
+        hJh = h[..., 0] * (Jn[..., 0, 0] * h[..., 0] + Jn[..., 0, 1] * h[..., 1]) + \
+              h[..., 1] * (Jn[..., 1, 0] * h[..., 0] + Jn[..., 1, 1] * h[..., 1])
+        step_ok = ((gstep >= step_min) & (hh.detach().sqrt() >= step_min)).float()    # 수정(2026-11-10): 검토 — 짧은 step 시점 제외
+        ld = alpha * (1.0 - hJh / hh) * moving[:, None] * step_ok
+        outs = []
+        for l in range(Lr):
+            sl = slice(l * B, (l + 1) * B)
+            den = m[sl].sum().clamp_min(1.0)
+            outs.append({"plan_loss_splat_col": cfg["col_weight"] * (pc[sl] * m[sl]).sum() / den,
+                         "plan_loss_splat_bound": cfg["bound_weight"] * (pb[sl] * m[sl]).sum() / den,
+                         "plan_loss_splat_dir": cfg["dir_weight"] * (ld[sl] * m[sl]).sum() / den})
+        return outs
+
     @force_fp32(apply_to=("plan_output"))
     def loss_plan(self,
                   det_output,
@@ -1434,6 +1605,11 @@ class SparseOneDecoder(BaseModule):
         if self.plan_target == "clean_anchor":
             ref_gt_trajs0, ref_gt_masks0 = self.get_gt_trajs(data, self.plan_anchor_refer)
             fixed_target = self.get_clean_anchor_plan_target(ref_gt_trajs0, ref_gt_masks0, data)
+        # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(다)" — 정답 물체·지도 Gaussian 은 층과 무관하므로 한 번만 만든다
+        splat_layers = None
+        if self.plan_splat_loss is not None:
+            splat_layers = self.loss_plan_splat(cls_scores, reg_preds, fixed_target, data,
+                                                self._splat_gt(data, reg_preds[0].device))
         for decoder_idx, (cls, reg) in enumerate(zip(cls_scores, reg_preds)):
 
             temp_cls_loss = 0.0
@@ -1496,6 +1672,14 @@ class SparseOneDecoder(BaseModule):
             for anchor_type in self.plan_anchor_types:
                 if anchor_type[0] not in loss_types:
                     loss_types.append(anchor_type[0])
+
+            # 수정(2026-11-10): 사용자 결정 "선택적 Gaussian splatting(다)" — 층마다(계획 회귀 손실과 같은 규칙) 감독 모드에 splat 손실
+            if splat_layers is not None:
+                for k, v in splat_layers[decoder_idx].items():
+                    if self.combine_layer_loss:
+                        output[k] = output.get(k, 0.0) + v
+                    else:
+                        output[f"{k}_{decoder_idx}"] = v
 
             if self.combine_layer_loss:
                 if "temp" in loss_types:

@@ -86,8 +86,15 @@ def scene_shards(infos, spp):
 
 def main():
     a = parse()
-    if os.environ.get("CUDA_VISIBLE_DEVICES") != "1":
-        raise SystemExit("GPU1 전용(사용자 규칙): CUDA_VISIBLE_DEVICES=1 로 실행한다. GPU0 사용 금지.")
+    # 수정(2026-11-10): 사용자 결정 "인지 고정" — GPU0(공용) 체인에서 덤프. scripts/common.sh check_gpu 와 같은 규칙:
+    #   GPU1 이 기본, GPU0 은 HIPAD_ALLOW_GPU0=1 일 때만 허용(그 밖의 값은 종전대로 거부).
+    _cvd = os.environ.get("CUDA_VISIBLE_DEVICES")
+    # 수정(2026-11-23): 의사 센서 체인(사용자 승인, GPU3 배정)이 2단계 뒤 train 덤프에서 이 검사에 막혀 11-22 08:51 중단 → GPU3 은 PLAN_SCORER_ALLOW_GPU=3 명시 때만 허용. GPU2(B2D) 금지 유지
+    if not (_cvd == "1" or (_cvd == "0" and os.environ.get("HIPAD_ALLOW_GPU0") == "1")
+            or (_cvd == "3" and os.environ.get("PLAN_SCORER_ALLOW_GPU") == "3")  # #이전 if os.environ.get("CUDA_VISIBLE_DEVICES") != "1":
+            # 수정(2026-12-01): 사용자 승인(12-01 "후보 A, GPU2 사용") — GPU2 는 PLAN_SCORER_ALLOW_GPU=2 명시 때만 허용(기본 금지 유지)
+            or (_cvd == "2" and os.environ.get("PLAN_SCORER_ALLOW_GPU") == "2")):
+        raise SystemExit("GPU1 전용(사용자 규칙): CUDA_VISIBLE_DEVICES=1 로 실행한다. GPU0 은 HIPAD_ALLOW_GPU0=1 일 때만.")
     import torch
     from mmcv import Config
     from mmcv.parallel import MMDataParallel

@@ -54,3 +54,102 @@ def gather_to_host(tensors):
             out[i] = flat[off:off + n].reshape(tuple(tensors[i].shape))
             off += n
     return out
+
+
+# 수정(2026-11-10): 학습 속도 — 헝가리안 정합 경로의 파이썬·발사 부담 제거용 도우미(값은 바꾸지 않는다).
+#   [원인] 프로파일(results/diag_navsim_s1_div_20261109/verify_prof_b32)에서 정합 CPU 경로 약 300 ms/iter 동안 GPU 정지:
+#   표본 32 × 층 6 × 과제 2 마다 to_device_async(pin_memory 1 회씩, 33 ms) · linear_sum_assignment 직렬 호출(64 ms) 등.
+_STAGING = {}
+
+
+def to_device_async_many(arrays, device):
+    """# 수정(2026-11-10): numpy 정수 배열 여러 개를 고정 메모리 버퍼 하나에 이어 써서 H2D 복사 1 회로 보내고, 같은 순서의 장치 int64
+    텐서(한 장치 버퍼의 1 차원 연속 조각 뷰)를 돌려준다. 각 조각의 값·dtype 은 to_device_async(a, device, torch.int64) 와 같다(복사만 함).
+    고정 메모리 버퍼는 장치별로 몇 개(최대 4)를 두고 다시 쓴다: 실측 pin_memory() 는 약 0.4 MB 를 넘으면 호출마다 8~30 ms 가 걸렸다.
+    직전 복사 뒤에 기록한 CUDA 이벤트가 끝난(query) 버퍼만 다시 쓰므로 진행 중인 복사를 덮어쓰지 않고, 그 때문에 호스트가 GPU 를
+    기다리지도 않는다(끝난 버퍼가 없으면 새로 만든다; 4 개가 모두 쓰이는 중이면 가장 오래된 것을 기다린다)."""
+    if len(arrays) == 0:
+        return []
+    arrays = [np.asarray(a).reshape(-1) for a in arrays]
+    lens = [int(a.size) for a in arrays]
+    total = sum(lens)
+    device = torch.device(device)
+    if device.type != "cuda":
+        flat = np.concatenate(arrays).astype(np.int64, copy=False) if total > 0 else np.zeros(0, np.int64)
+        dev = to_device_async(flat, device, torch.int64)
+    else:
+        pool = _STAGING.setdefault((device.type, device.index), [])
+        slot = next((e for e in pool if e[1] is None or e[1].query()), None)
+        if slot is None:
+            if len(pool) < 4:
+                slot = [None, None]; pool.append(slot)
+            else:
+                slot = pool.pop(0); pool.append(slot); slot[1].synchronize()
+        if slot[0] is None or slot[0].numel() < total:
+            slot[0] = torch.empty(max(1 << max(total - 1, 1).bit_length(), 1 << 16), dtype=torch.int64).pin_memory()
+        buf = slot[0]
+        host = buf.numpy()
+        off = 0
+        for a, n in zip(arrays, lens):
+            host[off:off + n] = a; off += n
+        dev = torch.empty(total, dtype=torch.int64, device=device)
+        dev.copy_(buf[:total], non_blocking=True)
+        slot[1] = torch.cuda.Event()
+        slot[1].record(torch.cuda.current_stream(device))
+    out, off = [], 0
+    for n in lens:
+        out.append(dev[off:off + n]); off += n
+    return out
+
+
+_LSA_POOL = None
+
+
+def lsa_many(mats):
+    """# 수정(2026-11-10): scipy linear_sum_assignment 를 여러 비용 행렬에 대해 스레드 풀로 실행한다(None 은 None).
+    scipy 1.15 의 _lsap 는 계산 중 GIL 을 놓아 스레드가 실제로 병렬 실행된다(측정: _batched_assign 전체 1 스레드 100 ms → 4 스레드 54 → 8 스레드 41 → 16 스레드 39 ms).
+    각 호출은 같은 행렬에 대한 같은 결정적 함수라 결과(행·열 인덱스)는 직렬 호출과 같다. 결과 순서는 입력 순서.
+    스레드 수: 환경변수 HIPAD_LSA_THREADS(기본 8, 1 이하이면 직렬)."""
+    import os
+    from scipy.optimize import linear_sum_assignment
+    global _LSA_POOL
+    n_thr = int(os.environ.get("HIPAD_LSA_THREADS", "8"))
+    work = [i for i, m in enumerate(mats) if m is not None]
+    out = [None] * len(mats)
+    if n_thr <= 1 or len(work) < 2:
+        for i in work:
+            out[i] = linear_sum_assignment(mats[i])
+        return out
+    if _LSA_POOL is None or _LSA_POOL._max_workers != n_thr:
+        from concurrent.futures import ThreadPoolExecutor
+        _LSA_POOL = ThreadPoolExecutor(max_workers=n_thr, thread_name_prefix="hipad_lsa")
+    for i, r in zip(work, _LSA_POOL.map(linear_sum_assignment, [mats[i] for i in work])):
+        out[i] = r
+    return out
+
+
+def pack_index(lens, device):
+    """# 수정(2026-11-10): 표본별 개수 lens 로 이어 붙인 행(GT)의 보조 인덱스를 H2D 1 회로 만든다.
+    반환 dict(lens, offs(numpy, 길이 bs+1), sid=행별 표본 번호, row_off=행이 속한 표본의 시작 행, row_len=그 표본의 행 수) — 장치 int64."""
+    lens = [int(n) for n in lens]
+    offs = np.concatenate([[0], np.cumsum(lens)]).astype(np.int64)
+    sid = np.repeat(np.arange(len(lens), dtype=np.int64), lens)
+    sid_d, off_d, len_d = to_device_async_many([sid, offs[:-1][sid], np.asarray(lens, np.int64)[sid]], device)
+    return dict(lens=lens, offs=offs, sid=sid_d, row_off=off_d, row_len=len_d, _blk={})
+
+
+def block_transpose(x, pk):
+    """# 수정(2026-11-10): x (N, Q) — 표본 i 의 행 offs[i]:offs[i+1] — 를 표본마다 전치해 이어 붙인 1 차원 텐서로 재배치한다:
+    out[offs[i]*Q : offs[i+1]*Q].view(Q, G_i) == x[offs[i]:offs[i+1]].T. 값은 고르기(복사)만 하므로 비트 그대로다.
+    호스트에서 표본별 (Q, G_i) C 연속 행렬을 복사 없이 바로 꺼내려고 쓴다(종전 표본별 비용 행렬과 같은 모양·순서).
+    인덱스는 (pk, Q) 별로 한 번 만들어 층 간 재사용한다."""
+    n, q = x.shape
+    src = pk["_blk"].get(q)
+    if src is None:
+        j = torch.arange(n, dtype=torch.int64, device=x.device)
+        dst = (pk["row_off"] * q + (j - pk["row_off"]))[:, None] \
+            + torch.arange(q, dtype=torch.int64, device=x.device)[None, :] * pk["row_len"][:, None]
+        src = torch.empty(n * q, dtype=torch.int64, device=x.device)
+        src[dst.reshape(-1)] = torch.arange(n * q, dtype=torch.int64, device=x.device)
+        pk["_blk"][q] = src
+    return x.reshape(-1)[src]

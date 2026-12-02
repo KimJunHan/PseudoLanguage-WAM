@@ -137,6 +137,37 @@ def weights(ftype, jf, variant="Full", kernel=None):
     return w, u, f"{src_w}/{src_u}"
 
 
+# ---------------------------------------------------------------- 수정(2026-11-16): 안전·승차감 가중 보상(선택, 기본 미사용)
+# docs/grpo_navsim_safe_20261116.md. 공식 EPDMS 와 같은 구조(곱 지표 nc·dac·ddc·tlc × 가중 평균)에서 가중만 바꾼다.
+#   공식 가중(PDMScorerConfig) = ep 5, ttc 5, lk 2, hc 2, ec 2. 학습 기본 보상(grpo_scorer epdms)은 ec 0.
+#   EC 가 NaN(직전 프레임 배포 궤적 없음)이면 공식 run_pdm_score_one_stage.compute_final_scores 처럼 EC 의 값·가중을 0 으로 둔다.
+#   이 함수는 reward_weights 가 설정된 런에서만 불린다(설정이 없으면 학습 루프는 종전처럼 grpo_scorer 의 epdms 를 그대로 쓴다).
+REWARD_KEYS = ("ep", "ttc", "lk", "hc", "ec")          # WeightedMetricIndex 순서(PROGRESS, TTC, LANE_KEEPING, HISTORY_COMFORT, EC)
+SUB_IDX = dict(ep=4, ttc=5, lk=6, hc=7)                # grpo_scorer.SUBSCORES 색인
+
+
+def weighted_reward(subscores, ec, weights):
+    """subscores (K, 8) [nc, dac, ddc, tlc, ep, ttc, lk, hc], ec (K,) 1/0/NaN, weights dict(ep, ttc, lk, hc, ec) → (K,) 보상."""
+    sub = np.asarray(subscores, np.float64)
+    ec = np.asarray(ec, np.float64)
+    if sub.ndim != 2 or sub.shape[1] != 8 or ec.shape != (sub.shape[0],):
+        raise ValueError(f"subscores {sub.shape} / ec {ec.shape}")
+    if set(weights) != set(REWARD_KEYS) or any(float(weights[k]) < 0 for k in REWARD_KEYS):
+        raise ValueError(f"reward_weights 키 {sorted(weights)} — {REWARD_KEYS}, 음수 금지")
+    if np.any(~np.isnan(ec) & (ec != 0.0) & (ec != 1.0)):
+        raise ValueError("ec 는 0/1/NaN 이어야 한다")
+    mp = sub[:, 0] * sub[:, 1] * sub[:, 2] * sub[:, 3]
+    K = len(sub)
+    wa = np.tile(np.array([float(weights[k]) for k in REWARD_KEYS]), (K, 1))
+    wm = np.zeros((K, 5))
+    for j, k in enumerate(REWARD_KEYS[:4]):
+        wm[:, j] = sub[:, SUB_IDX[k]]
+    nan = np.isnan(ec)
+    wm[:, 4] = np.where(nan, 0.0, ec)
+    wa[nan, 4] = 0.0
+    return np.array([mp[k] * float((wm[k] * wa[k]).sum() / wa[k].sum()) for k in range(K)])
+
+
 # ---------------------------------------------------------------- 보조
 def rloo(x):
     """(…, G) → x_i − mean_{j≠i} x_j."""

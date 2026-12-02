@@ -15,6 +15,8 @@ from ..loader.evaluation import PlanningMetric
 __all__ = ["SparseHead"]
 
 
+# 분석: (2026-12-01, 주석만 추가) 얇은 감싸개(등록 이름 HEADS 'SparseHead', config 키 model.head). 실제 계산은 onedecoder_head
+# 분석:   (nuScenes·NAVSIM 'SparseOneDecoder', B2D 'SparseOneDecoderB2DSFT') 가 한다. forward/loss/post_process 를 그대로 넘긴다.
 @HEADS.register_module()
 class SparseHead(BaseModule):
     def __init__(
@@ -81,6 +83,9 @@ class SparseHead(BaseModule):
             results[bs]['metric_results'] = metric_dict
         return results
 
+    # 분석: (2026-12-01, 주석만 추가) B2D 개방 루프 계획 지표(plan_L2_{1,2,3}s, plan_obj_box_col_*) 의 출처 = 학위논문 §8.1.2 식 (eq:b2d_l2).
+    # 분석:   plan_L2_{k}s = 2 Hz 예측 앞 2k 점의 평균 L2(STP3 compute_L2). 'Avg. L2 (2 s)' = plan_L2_2s(HiP-AD Table 1 과 같은 정의),
+    # 분석:   문서의 'L2 avg 0.875/0.987' 은 1/2/3 s 평균(evaluation/*/plan_b2d.json plan_L2_avg). nuScenes 계획 지표는 별도 tools/eval_nusc_planning.py.
     def compute_planner_metric_stp3(self, bs, results, data, remap_box=True):
         pred_ego_fut_trajs = results[bs]['plan_temp_2hz'][None]
         gt_ego_fut_trajs = data["gt_ego_fut_trajs_2hz"].cumsum(dim=-2)

@@ -5,7 +5,7 @@
 #     EMA: ema_iter_<N>.pth → ema_iter_<2s>.pth, iter = 2s, update_every 4 → 2, n_updates·decay·ramp·state_dict 그대로.
 #   검사(위반 시 중단, 출력 없음): N % 4 == 0(step 경계), 원 meta.iter == N − 1, EMA iter == N·update_every == 4·decay/ramp 가 두 config 와 일치,
 #     두 config 의 step 길이(max_iters / 누적)가 같음, 출력 폴더에 이미 파일이 있으면 덮어쓰지 않음.
-#   샘플러: 재개 시 mmdet_train.py 가 runner.iter(= 2s − 1) 배치만큼 GroupInBatchSampler.fast_forward → rank r 그룹 k 슬롯
+#   샘플러: 재개 시 mmdet_train.py 가 runner.iter(= 2s; 수정(2026-11-12) 재개 한 칸 중복 수정 뒤, 이전 2s − 1) 배치만큼 GroupInBatchSampler.fast_forward → rank r 그룹 k 슬롯
 #     (전역 (r×2+k)×16+j) 이 1 GPU 그룹 k'=r×2+k 슬롯과 같은 장면 순서를 같은 위치(슬롯당 s 프레임 소비 직후)에서 이어 간다.
 #   사용: python tools/navsim/convert_1gpu_to_ddp_ckpt.py <1gpu work_dir> <N> <ddp work_dir> <1gpu config> <ddp config>
 import os

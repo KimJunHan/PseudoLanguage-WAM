@@ -93,6 +93,12 @@ class _TeacherInjectingModel:
         return getattr(self._model, name)
 
 
+# 분석: (2026-12-01, 주석만 추가) B2D 폐쇄 루프 최종 에이전트(220 경로 폴드 A·B, Dev10). 실행기
+# 분석:   bench2drive/leaderboard/scripts/run_eval_b2d_laq_teacher_server_20261126.sh 의 TEAM_AGENT 기본값.
+# 분석: 틱 흐름: tick() 에서 TeacherRefreshScheduler(0.5 s 주기 = 학습 캐시 2 Hz 키프레임과 같은 규칙)가 교사 서버
+# 분석:   (LAQ_TEACHER_BUILDER=laq_teacher_client_b2d_20261118:build → laq_teacher_server_b2d_20261126.py, Qwen2-VL-2B 병합 교사 폴드 A/B)
+# 분석:   에서 7 폴더 토큰을 받아 _teacher_cur 에 두고 → _TeacherInjectingModel 이 모델 호출 때 metas 에 qwen_hidden/qwen_mask/qwen_type 주입
+# 분석:   → 학생(GRPO full_s0 EMA, configs/b2d/v2_teacher/stage2/test_e3_nuim.py) 추론 → 기반 SparseAgent.run_step 의 계획 → PID 제어.
 class LaQTeacherSparseAgent(SparseAgent):
 
     def setup(self, path_to_conf_file):

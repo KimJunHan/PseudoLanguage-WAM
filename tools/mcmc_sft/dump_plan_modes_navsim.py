@@ -115,8 +115,10 @@ def main():
             fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit(f"{GPU0_LOCK} 이 잡혀 있다 — GPU0 스모크 보류")
-    elif dev != "3":
-        raise SystemExit(f"CUDA_VISIBLE_DEVICES={dev} — NAVSIM 덤프는 GPU3 전용(스모크만 GPU0)")
+    # 수정(2026-11-12): vz0_b32 MCMC SFT 체인(scripts/navsim/mcmc_sft_navsim_vz0_b32_20261112.sh)을 GPU1(NAVSIM 두 번째 GPU)에서도 돌릴 수 있게
+    #   GPU1 허용. GPU3·GPU0 동작은 그대로. #이전 elif dev != "3"(GPU3 만)
+    elif dev not in ("1", "3"):
+        raise SystemExit(f"CUDA_VISIBLE_DEVICES={dev} — NAVSIM 덤프는 GPU1·GPU3 전용(스모크만 GPU0)")
     import torch
     from mmcv import Config
     from mmcv.parallel import MMDataParallel

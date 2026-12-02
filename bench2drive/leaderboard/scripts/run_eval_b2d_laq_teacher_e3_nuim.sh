@@ -13,6 +13,8 @@
 #   포트: 슬롯 s 의 시작 후보 = BASE_PORT + 200·s (RPC P, 스트리밍 P+1, 보조 P+2), TM = BASE_TM_PORT + 200·s.
 #         후보가 사용 중(ss -ltn)이거나 다른 실행이 잠갔으면(flock $LOCK_DIR/carla_port_P.lock) +200 씩 옮긴다. 평가기도 TM 포트는 find_free_port 로 다시 고른다.
 #   서버·평가기 충돌(시뮬레이터 crash) 시: 서버 프로세스 그룹 TERM(30 s 뒤 KILL)·포트 해제 확인 → 새 서버 → 같은 checkpoint 로 재개.
+#   수정(2026-11-18): 평가 중 CARLA 서버 그룹이 죽으면(예: VK_ERROR_DEVICE_LOST) 평가기는 접속 재시도(600 s × 20 회 ≈ 3.3 h)로 멈춰 있으므로
+#     5 s 마다 서버 그룹 생존을 확인해, 사라지면 평가기를 TERM(20 s 뒤 KILL)하고 위 재시작 규칙으로 넘긴다(SERVER_POLL_S).
 #     재시작 전 b2d_ckpt_tool.py prep: checkpoint 백업(logs/n<N>/*.ckpt_before_<실행시각>_try<a>.json — 덮어쓰일 기록 보존) +
 #     평가기가 재개 대상으로 보지 않는 'Agent couldn't be set up'·'sensors were invalid' 경로로 progress 되돌림(건너뛰기 방지, *.resume.log).
 #     MAX_RESTARTS = 진전(최종 기록 수 증가) 없는 재시작 허용 횟수. 같은 RUN_NAME·조각 동시 실행은 flock(locks/)으로 막는다.
@@ -52,7 +54,7 @@ PARALLEL=${PARALLEL:-1}
 BASE_PORT=${BASE_PORT:-30000}
 BASE_TM_PORT=${BASE_TM_PORT:-50000}
 PORT_STRIDE=200
-NEED_GB_PER_TASK=${NEED_GB_PER_TASK:-40}          # CARLA ≤ 9 GB(실측) + 교사 2B bf16·복제 배치 + 학생 — 추정
+NEED_GB_PER_TASK=${NEED_GB_PER_TASK:-50}          # 수정(2026-11-18): 40 → 50. 실측 교사+학생 에이전트 프로세스 예약 38.4 GiB(docs/b2d_closedloop_dryrun_20261118.md §3) + CARLA ≤ 9 GB ≈ 48 GB
 MAX_RESTARTS=${MAX_RESTARTS:-5}
 SERVER_WAIT_S=${SERVER_WAIT_S:-300}
 FORCE_220=${FORCE_220:-0}
@@ -218,6 +220,7 @@ PORT_FREE_WAIT_S=${PORT_FREE_WAIT_S:-120}
 MAP_LOAD_WAIT_S=${MAP_LOAD_WAIT_S:-20}
 SIM_FAIL_LIMIT=${SIM_FAIL_LIMIT:-3}       # 같은 경로 연속 'Simulation crashed' 이 횟수면 그 조각 중단(서버 일시 문제 여지를 둠)
 AGENT_FAIL_LIMIT=${AGENT_FAIL_LIMIT:-2}   # 같은 경로 연속 'Agent crashed'·'Agent couldn't be set up' 이 횟수면 중단(에이전트 쪽은 재시작으로 잘 안 풀림)
+SERVER_POLL_S=${SERVER_POLL_S:-5}        # 수정(2026-11-18): 평가 중 CARLA 서버 그룹 생존 확인 주기(초)
 
 stop_server() {  # $1 PGID(비면 kill 생략) $2 RPC 포트 $3 TM 포트 — TERM → 30 s 안에 그룹이 안 사라지면 KILL → 포트 해제 확인(항상, 최대 PORT_FREE_WAIT_S)
     local pg=$1 w=0
@@ -289,7 +292,20 @@ run_split() {  # $1 조각 번호, $2 슬롯 — 서버 기동·평가·재시�
             "$PY" "$EVALUATOR" --routes="$xml" --repetitions=1 --track=SENSORS --checkpoint="$ck" \
             --debug-checkpoint="$L.live.txt" --agent="$TEAM_AGENT" --agent-config="$TEAM_CONFIG" --debug=0 --record= \
             --resume=True --port=$P --traffic-manager-port=$TMP --gpu-rank=$GPU >> "$L.eval.log" 2>&1 8>&- 9>&- &
-        epid=$!; wait "$epid"; rc=$?; epid=
+        epid=$!  # 수정(2026-11-18): 원래 같은 줄의 앞부분(감시 루프를 넣으려고 나눔)
+        # 수정(2026-11-18): 서버 감시 — 평가기가 도는 동안 CARLA 서버 그룹이 사라지면 평가기를 끝내 이 시도를 마친다(재시작 규칙으로).
+        while kill -0 "$epid" 2>/dev/null; do  # 수정(2026-11-18)
+            if [ -n "$pg" ] && ! kill -0 -- -"$pg" 2>/dev/null; then  # 수정(2026-11-18): 서버 프로세스 그룹 소멸(빈 PGID 는 판정 안 함 — 검토 반영)
+                log "[s$k] CARLA 서버 그룹 $pg 가 평가 중 종료됨(서버 로그 $L.carla_try$a.log) — 평가기 $epid TERM"  # 수정(2026-11-18)
+                echo "[$(date '+%F %T')] 시도 $a: 평가 중 서버 그룹 $pg 종료 → 평가기 종료" >> "$L.resume.log"  # 수정(2026-11-18)
+                kill -TERM "$epid" 2>/dev/null  # 수정(2026-11-18): 자기 평가기 PID 만
+                local wk=0; while kill -0 "$epid" 2>/dev/null && [ $wk -lt 20 ]; do sleep 1; wk=$((wk + 1)); done  # 수정(2026-11-18)
+                kill -0 "$epid" 2>/dev/null && { log "[s$k] 평가기 $epid 가 20 s 뒤에도 남음 — KILL"; kill -KILL "$epid" 2>/dev/null; }  # 수정(2026-11-18)
+                break  # 수정(2026-11-18)
+            fi  # 수정(2026-11-18)
+            sleep "$SERVER_POLL_S"  # 수정(2026-11-18)
+        done  # 수정(2026-11-18)
+        wait "$epid"; rc=$?; epid=  # 수정(2026-11-18): 원래 'wait "$epid"; rc=$?; epid=' 와 같은 뜻(감시 루프 뒤로 옮김)
         log "[s$k] 평가기 종료 rc=$rc — 서버 그룹 $pg 종료"
         stop_server "$pg" $P $TMP || return 1; pg=
         ck_tool diff "$bk" "$ck" 2>&1 | tee -a "$L.overwritten.log"

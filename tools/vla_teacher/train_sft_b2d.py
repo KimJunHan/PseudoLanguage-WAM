@@ -22,8 +22,11 @@
   CUDA_VISIBLE_DEVICES="" python tools/vla_teacher/train_sft_b2d.py --dry_run --fold A --base ... --out ...
 """
 import json
+import math
 import os
+import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -40,10 +43,17 @@ _PREV_OUTPUTS = ("latest", "latest.tmp", "latest.old", "best", "best.tmp", "best
 def b2d_argv(argv):
     """B2D 기본 경로(--data_dir·--fold_file)를 채운 인자 목록. 사용자가 준 값은 그대로 두고 parse 뒤에 검사한다."""
     argv = list(argv)
-    if "--data_dir" not in argv:
+
+    def given(k):  # 수정(2026-11-09): "--k v" 와 "--k=v" 둘 다 인정(종전 `k not in argv` 는 "--k=v" 를 못 보고 기본값을 덧붙여 사용자 값을 덮었다)
+        return any(x == k or x.startswith(k + "=") for x in argv)
+    if not given("--data_dir"):
         argv += ["--data_dir", str(BS.B2D_GT_DIR)]
-    if "--fold_file" not in argv:
+    if not given("--fold_file"):
         argv += ["--fold_file", str(BS.B2D_FOLD_FILE)]
+    # 수정(2026-11-09): hold-out 시각 캐시 — B2D 교사 SFT 는 기본 on(체인 PID 3575321 의 SFT_HP 를 바꾸지 않고 적용되도록 실행기 기본값으로).
+    #   손실 비트 동일(docs/b2d_sft_holdout_viscache_20261109.md §3) → best 선택 불변. 끄려면 --holdout_vis_cache off.
+    if not given("--holdout_vis_cache"):
+        argv += ["--holdout_vis_cache", "on"]
     return argv
 
 
@@ -90,6 +100,86 @@ def check_out_state(a, out):
     return None
 
 
+# 수정(2026-11-09): B2D 교사 SFT 를 fold 별로 다른 GPU 에(사용자 결정 B2D-b: fold A → GPU0(공용), fold B → GPU2).
+#   왜 여기서: 실행 중인 교사 체인(scripts/vla_teacher/chain_b2d_teacher_after_qa.sh, PID 3575321)은 CUDA_VISIBLE_DEVICES=2 를 고정해
+#   두 fold 를 GPU2 에 함께 띄운다(NAVSIM SFT 실측: 함께 돌면 12 → 34 s/step). bash 는 실행 중 스크립트를 이어 읽으므로 체인 파일은
+#   고치지 않고, 체인이 SFT 단계에서 새로 부르는 이 실행기가 조정 파일을 읽어 그 fold 프로세스의 GPU 만 바꾼다.
+#   조정 파일(없으면 종전과 완전히 같음): results/vla_teacher/b2d/.sft_gpu_override.json
+#     {"A": 0, "min_free_gib": 70, "wait_min": 60}   — fold → GPU 번호(0 만 허용: GPU1·3 은 다른 데이터셋 전용)
+#   규칙: (1) dry run·CPU·CUDA_VISIBLE_DEVICES≠"2" 이면 무시(체인 출처 검사·smoke 불변). (2) GPU0 여유가 min_free_gib(≥ --max_vram_gb)
+#   이상일 때만 옮긴다. wait_min 분 동안 5 분 간격으로 기다리고, 그래도 모자라거나 nvidia-smi 가 실패하면 GPU2 에서 그대로 돈다(체인은
+#   이미 두 fold 몫의 GPU2 여유를 확인했다). (3) CUDA 가 이미 초기화됐으면 옮기지 않는다. (4) 학습 인자·메타·재개 비교 키는 바뀌지 않는다
+#   (어느 GPU 에서 돌았는지는 로그에만 남김) → 체인 sft_prov·재개(--resume, 다른 GPU 에서 이어도 됨) 그대로.
+GPU_OVERRIDE_FILE = S.REPO / "results/vla_teacher/b2d/.sft_gpu_override.json"
+
+
+def _gpu_free_gib(idx):
+    o = subprocess.run(["nvidia-smi", "-i", str(idx), "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                       capture_output=True, text=True, timeout=60)
+    v = o.stdout.strip().splitlines()
+    if o.returncode != 0 or len(v) != 1 or not v[0].strip().isdigit():
+        raise RuntimeError(f"nvidia-smi 실패 rc={o.returncode} out={o.stdout.strip()[:80]!r} err={o.stderr.strip()[:80]!r}")
+    return int(v[0]) / 1024
+
+
+def gpu_override(a, path=None, free_fn=_gpu_free_gib, sleep_fn=time.sleep):
+    """조정 파일에 fold A 가 GPU0 으로 적혀 있으면 fold A 만 GPU0 으로 옮긴다(환경 변수만 바꿈). 반환: 옮긴 GPU 번호 또는 None(종전대로).
+    # 수정(2026-11-09): 검토 2회 반영 — 조정 파일이 없거나 잘못됐거나 GPU0 이 아닌 값이면 죽지 않고 GPU2 그대로(체인 중단 방지),
+    #   fold B 는 파일 내용과 무관하게 GPU2 그대로(두 fold 가 GPU0 에 함께 올라가는 것 방지), 0 은 정수만 인정(false·0.0 제외)."""
+    path = Path(path or GPU_OVERRIDE_FILE)
+    if a.dry_run or a.device == "cpu" or not path.exists():
+        return None
+    tag = f"[gpu_override] fold {a.fold}"
+    if os.environ.get("CUDA_VISIBLE_DEVICES") != "2":
+        print(f"{tag}: CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES')!r} (체인 GPU2 가 아님) — 무시", flush=True)
+        return None
+    if a.fold != "A":
+        print(f"{tag}: 옮길 수 있는 것은 fold A 뿐 — GPU2 그대로", flush=True)
+        return None
+    try:
+        with open(path) as f:
+            cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            raise ValueError(f"최상위가 dict 아님({type(cfg).__name__})")
+        g = cfg.get("A")
+        need = max(float(cfg.get("min_free_gib", a.max_vram_gb + 5)), float(a.max_vram_gb))
+        wait_s = 60 * float(cfg.get("wait_min", 60))
+        if not (math.isfinite(need) and math.isfinite(wait_s) and wait_s >= 0):   # 수정(2026-11-09): 재검토 — JSON NaN·Infinity 는 무한 대기
+            raise ValueError(f"min_free_gib·wait_min 이 유한한 값이 아님(need={need}, wait_s={wait_s})")
+    except Exception as e:  # noqa: BLE001
+        print(f"{tag}: 조정 파일 {path} 읽기 실패({type(e).__name__}: {e}) — GPU2 그대로", flush=True)
+        return None
+    if not (type(g) is int and g == 0):
+        print(f"{tag}: 조정 파일 값 A={g!r} 는 GPU0(정수 0)이 아님 — 무시, GPU2 그대로(GPU1·3 은 다른 데이터셋 전용)", flush=True)
+        return None
+    if "torch" in sys.modules:
+        print(f"{tag}: torch 가 이미 import 됨 — 옮기지 않고 GPU2 그대로", flush=True)
+        return None
+    t0 = time.time()
+    while True:
+        try:
+            free = free_fn(0)
+        except Exception as e:  # noqa: BLE001
+            print(f"{tag}: GPU0 여유 조회 실패({e}) — GPU2 그대로", flush=True)
+            return None
+        if free >= need:
+            os.environ["CUDA_VISIBLE_DEVICES"] = "0"
+            os.environ["HIPAD_ALLOW_GPU0"] = "1"   # 이 프로세스(와 데이터 워커)에만 — sft_common.require_gpu_env 가 GPU0 을 받는다
+            print(f"{tag}: GPU0 여유 {free:.1f} GiB ≥ {need:.1f} GiB → CUDA_VISIBLE_DEVICES=0 (VRAM 상한 --max_vram_gb {a.max_vram_gb})", flush=True)
+            return 0
+        left = wait_s - (time.time() - t0)
+        if left <= 0:
+            try:
+                f2 = f"{free_fn(2):.1f} GiB"
+            except Exception as e:  # noqa: BLE001
+                f2 = f"조회 실패({e})"
+            print(f"{tag}: GPU0 여유 {free:.1f} GiB < {need:.1f} GiB 가 {wait_s / 60:.0f} 분 지속 — GPU2 그대로 "
+                  f"(지금 GPU2 여유 {f2}, 필요 {a.max_vram_gb} GiB)", flush=True)
+            return None
+        print(f"{tag}: GPU0 여유 {free:.1f} GiB < {need:.1f} GiB → {min(300, left) / 60:.1f} 분 뒤 다시", flush=True)
+        sleep_fn(min(300, left))
+
+
 def main(argv=None):
     a, full_argv = parse_args(argv)
     os.environ.setdefault("OPENBLAS_CORETYPE", "SkylakeX")
@@ -105,6 +195,7 @@ def main(argv=None):
         return T.main(full_argv)
     out = Path(a.out) if os.path.isabs(a.out) else S.REPO / a.out
     rid = check_out_state(a, out) or uuid.uuid4().hex
+    gpu_override(a)   # 수정(2026-11-09): fold 별 GPU(조정 파일 있을 때만) — 출력 폴더 검사 뒤, torch CUDA 초기화 전에
     orig = S.save_meta
 
     def save_meta_b2d(path, **kw):   # 이 프로세스의 train_sft 메타 저장에만 run_id·b2d 를 더한다

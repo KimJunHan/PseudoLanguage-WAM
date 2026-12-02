@@ -9,6 +9,14 @@
 #   - 추론: infer_t 시점으로 오염시킨 앵커에서 x0 를 한 번에 예측(DDIM 1 스텝). 잡음은 고정 시드 생성기로 만들어
 #           평가를 재현 가능하게 한다. 여러 스텝 DDIM 은 디코더 전체 재실행이 필요하고 시간 인스턴스 뱅크 상태
 #           (cache/update)가 한 프레임에 두 번 갱신되므로 이번 구현에 넣지 않았다.
+# 분석: (2026-12-01, 주석만 추가) 잘린 확산 계획의 부모 클래스 = 학위논문 §3.5.1 식 (eq:ddpm)(배경), §4.4.2 식 (eq:plandiff)(적용).
+# 분석:   x_t = sqrt(ᾱ_t)·a + sqrt(1 − ᾱ_t)·ε,  a = (앵커 − norm_offset)/norm_scale(정규화 공간), t < trunc_steps(=50).
+# 분석:   추론은 t = infer_t(=8) 고정·고정 시드 ε → 디코더 refine 층이 x_t 에서 x0 를 한 번에 예측(DDIM 1 스텝).
+# 분석: 최종 config 는 이 클래스를 직접 쓰지 않고 하위 클래스 MapAlignedPlanTruncatedDiffusion(plan_diffusion_map.py)을 쓴다.
+# 분석: 형상: anchor (B, N_plan, T*2) 누적 궤적(m) → x_t (B, N_plan, T*2), t_emb (B, 1, 256)(계획 쿼리 특징에 더함).
+# 분석:   N_plan = PlanningInstanceBank 앵커 수 = ego_fut_cmd × ego_fut_mode(nuScenes·NAVSIM 3×16 = 48, B2D 1×48 = 48;
+# 분석:   B2D 다중 세분성 앵커 묶음은 쿼리 수가 아니라 예측 채널 쪽으로 나뉜다 — plan_decoder.decode 의 chunk(num_group, dim=2)),
+# 분석:   T = ego_fut_ts(nuScenes·B2D 6, NAVSIM 8).
 import math
 import torch
 from torch import nn

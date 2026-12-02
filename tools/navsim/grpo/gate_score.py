@@ -108,6 +108,7 @@ def main():
     if CONT[1] != "ref_progress_m":
         raise SystemExit(f"CONT[1] = {CONT[1]} — ref_progress_m 가정 위반")
     z = np.load(a.dump, allow_pickle=False)
+    z = {k: z[k] for k in z.files}  # 수정(2026-11-13): NpzFile 은 z[key] 마다 zip 에서 배열 전체를 다시 읽는다(mu16 103,288×16×8×2 = 106 MB, 0.14 s/회) → 프레임마다 z["mu16"][i] 하면 O(n²)(B0 전체 ≈ 8 h, 단일 스레드). 한 번만 읽어 둔다(값 동일)
     toks = [str(t) for t in z["tokens"]]
     n = len(toks) if not a.max_tokens else min(a.max_tokens, len(toks))
     out = Path(a.out)

@@ -409,13 +409,19 @@ def t19_gpu_rules():
     try:
         for dev, extra, ok in (("3", {}, True), ("1", {}, False), ("1", {"GRPO_ALLOW_GPU": "1"}, True), ("1", {"GRPO_ALLOW_GPU": "3"}, False),
                                ("2", {"GRPO_ALLOW_GPU": "2"}, False), ("0", {"HIPAD_ALLOW_GPU0": "1"}, False), ("1,3", {}, False)):
-            os.environ.pop("GRPO_ALLOW_GPU", None); os.environ.pop("HIPAD_ALLOW_GPU0", None)
+            # 수정(2026-11-28): EPDMS92 실행기가 export 한 GPU2 허가 변수가 시험에 새어 들어가 t19 가 실패 — 각 경우마다 지운다.
+            os.environ.pop("GRPO_ALLOW_GPU", None); os.environ.pop("HIPAD_ALLOW_GPU0", None); os.environ.pop("GRPO_ALLOW_GPU2_EPDMS92", None)
             os.environ["CUDA_VISIBLE_DEVICES"] = dev
             os.environ.update(extra)
             if ok:
                 assert TL.check_gpu(A()) == dev
             else:
                 _raises(TL.check_gpu, A())
+        # 수정(2026-11-28): GPU2 는 EPDMS92 명시 허가(=1)일 때만 허용되는지도 확인.
+        os.environ["CUDA_VISIBLE_DEVICES"] = "2"; os.environ["GRPO_ALLOW_GPU2_EPDMS92"] = "1"
+        assert TL.check_gpu(A()) == "2"
+        os.environ["GRPO_ALLOW_GPU2_EPDMS92"] = "0"; _raises(TL.check_gpu, A())
+        os.environ.pop("GRPO_ALLOW_GPU2_EPDMS92", None)
         A.smoke = True
         os.environ["CUDA_VISIBLE_DEVICES"] = "0"; os.environ["HIPAD_ALLOW_GPU0"] = "1"
         assert TL.check_gpu(A()) == "0"

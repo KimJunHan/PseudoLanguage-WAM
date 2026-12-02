@@ -12,7 +12,7 @@
 #       warmup 16,000 → 2,000 micro-iter(= step 500 불변), EMA update_every 32 → 4(decay 0.999801·ramp 2,005 는 step 기준이라 불변).
 #       (참고: base 주석의 "batch16 → NaN"(2026-07-06) 은 FlashAttention @auto_fp16 강제 fp16 이 원인으로 같은 날 근본 수정됨.
 #        16 × 4 의 수치 안정성은 GPU0 50 iter 스모크만 확인 — docs/b2d_prep_20261106.md.)
-#   workers_per_gpu 는 ./train.py 의 6(2026-07-15 사용자 RAM 지시) 그대로 — 스모크 data_time 참고.
+#   workers_per_gpu 는 ./train.py 의 6(2026-07-15 사용자 RAM 지시) → 2026-11-12 12 로 올림(아래 data 주석; 컨테이너 메모리 한도 1000 GiB, anon 102 GiB).
 #   2단계 짝: ../stage2/train_e3_nuim.py (load_from = 이 run 의 iter_176064_ema.pth).
 _base_ = ["./train.py"]
 
@@ -22,7 +22,9 @@ num_stream_groups = cumulative_iters
 b2d_train_frames = 234769   # ./train.py 와 같음(B2D 공식 train 분할)
 num_iters_per_epoch = int(b2d_train_frames // (num_gpus * batch_size * cumulative_iters)) * cumulative_iters   # 14,672
 
-data = dict(samples_per_gpu=batch_size, num_stream_groups=num_stream_groups)
+# 수정(2026-11-12): 데이터 worker 6 → 12 — 1단계 시작 직후 실측 3.47 s/step 중 data_time 1.8 s(계획 2.4 s/step), 컨테이너 CPU 29/60 코어·스로틀 0,
+#   메모리 anon 102/1000 GiB → worker 수가 병목. 표본 순서(샘플러는 주 프로세스)·배치·lr·누적 등 레시피 불변, 증강 난수 흐름만 worker 배정에 따라 다름.
+data = dict(samples_per_gpu=batch_size, num_stream_groups=num_stream_groups, workers_per_gpu=12)
 optimizer_config = dict(cumulative_iters=cumulative_iters)
 lr_config = dict(warmup_iters=500 * cumulative_iters)                    # 2,000 micro-iter = step 500
 runner = dict(max_iters=num_iters_per_epoch * num_epochs)                # 176,064 = step 44,016

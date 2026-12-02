@@ -48,6 +48,9 @@ def b2d_keyframe_for(kfs, frame_idx, stride=KEYFRAME_STRIDE):
     return kfs[i]
 
 
+# 분석: (2026-12-01, 주석만 추가) B2D 최종 경로(MCMC SFT·GRPO 학습, 개방 루프 평가)의 교사 캐시 로더. 등록 이름 'LoadTeacherCacheB2D',
+# 분석:   tools/b2d_teacher_register.py 가 custom_imports 로 등록. 폐쇄 루프(CARLA)는 캐시 대신 교사 서버가 같은 7 폴더 토큰을 온라인 생성한다
+# 분석:   (bench2drive/leaderboard/team_code/laq_teacher_server_b2d_20261126.py + teacher_refresh.py, 0.5 s 갱신).
 @PIPELINES.register_module()
 class LoadTeacherCacheB2D(LoadTeacherCacheNusc):
     """LoadTeacherCacheNusc 와 같은 출력(qwen_hidden/qwen_mask/qwen_type, 고정 길이·pad 없음)·같은 검사.

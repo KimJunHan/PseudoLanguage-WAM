@@ -71,6 +71,57 @@ class MapQueriesCost(object):
         if iou_cost is not None:
             self.iou_cost = build_match_cost(iou_cost)
 
+    # 수정(2026-11-10): 학습 속도 — 표본별 __call__(프로파일 59 ms/iter, LinesL1Cost.__call__ 35 ms/iter: 표본 32 × 층 6 번 반복,
+    #   매번 커널 약 20 개 발사)을 표본·GT 를 이어 붙인 한 번의 계산으로 대신하는 packed(). __call__ 은 그대로 둔다(다른 호출부·종전 경로).
+    #   지원 범위: cls_cost = mmdet FocalLossCost(binary_input=False), reg_cost = LinesL1Cost(permute=True, beta>0), iou_cost 없음,
+    #   마스크 없음, ignore_cls_cost=False. 그 밖의 설정은 packed_supported() 가 False → 호출부가 종전 표본별 경로를 쓴다.
+    PACKED_GT_CHUNK = 256  # 수정(2026-11-10): smooth-L1 중간 텐서(GT 행 × Q × P × 40 float32) 상한 ≈ 156 MB 가 되도록 GT 행을 나눔(행마다 독립 계산이라 값 동일)
+
+    def packed_supported(self):
+        """# 수정(2026-11-10): packed() 가 __call__ 과 같은 식을 재현할 수 있는 설정인지."""
+        from mmdet.core.bbox.match_costs.match_cost import FocalLossCost
+        return (type(self.cls_cost) is FocalLossCost and not self.cls_cost.binary_input
+                and type(self.reg_cost) is LinesL1Cost and self.reg_cost.permute and self.reg_cost.beta > 0
+                and self.iou_cost is None)
+
+    def packed(self, scores, lines, gt_labels, gt_lines, gt_sid):
+        """# 수정(2026-11-10): 표본 전체에 대한 비용을 한 번에 계산한다.
+        scores (bs, Q, C) 로짓, lines (bs, Q, D) 정규화 예측, gt_labels (N,), gt_lines (N, P, D) 정규화 GT, gt_sid (N,) GT 별 표본 번호.
+        반환 cost (N, Q), gt_permute_idx (N, Q). 행 j(표본 s 의 k 번째 GT)의 전치가 종전 __call__(표본 s) 의 열 k 와 비트까지 같다:
+        - FocalLossCost: sigmoid·log·pow·곱은 원소별 식(mmdet _focal_loss_cost 와 같은 식·같은 연산 순서)이라 배치 전체에서 계산해도 같고,
+          [표본, :, 라벨] 고르기는 복사, 뺄셈·weight 곱은 원소별.
+        - LinesL1Cost(beta>0): 종전 repeat 로 만든 (Q, G·P, D) 쌍과 같은 (예측, GT 순열) 쌍을 expand 로 (n, Q, P, D) 에 놓고 같은
+          smooth_l1_loss(원소별) → 마지막 축 D 합 → / num_pts → 순열 축 min → × weight. 합·min 은 마지막 축 축소로, 출력 개수와 무관하게
+          같은 축소 순서(H200 실측: 합·min 값·min 인덱스 비트 동일, 동률 포함 — docs/match_speed_20261110.md).
+        - cls + reg, nan_to_num 은 원소별."""
+        cc = self.cls_cost
+        p = scores.sigmoid()
+        neg_cost = -(1 - p + cc.eps).log() * (
+            1 - cc.alpha) * p.pow(cc.gamma)
+        pos_cost = -(p + cc.eps).log() * cc.alpha * (
+            1 - p).pow(cc.gamma)
+        cls_cost = (pos_cost[gt_sid, :, gt_labels] - neg_cost[gt_sid, :, gt_labels]) * cc.weight  # (N, Q)
+
+        rc = self.reg_cost
+        n_gt, num_q = gt_lines.shape[0], lines.shape[1]
+        num_pts = lines.shape[-1] // 2
+        num_perm, dim = gt_lines.shape[1], gt_lines.shape[2]
+        reg_cost = lines.new_empty((n_gt, num_q))
+        gt_permute_idx = torch.empty((n_gt, num_q), dtype=torch.long, device=lines.device)
+        for s in range(0, n_gt, self.PACKED_GT_CHUNK):
+            e = min(s + self.PACKED_GT_CHUNK, n_gt)
+            pred = lines[gt_sid[s:e]][:, :, None, :].expand(e - s, num_q, num_perm, dim)
+            gt = gt_lines[s:e][:, None, :, :].expand(e - s, num_q, num_perm, dim)
+            dist_mat = smooth_l1_loss(pred, gt, reduction='none', beta=rc.beta).sum(-1)
+            dist_mat = dist_mat / num_pts
+            dist_mat, perm = torch.min(dist_mat, 2)
+            reg_cost[s:e] = dist_mat * rc.weight
+            gt_permute_idx[s:e] = perm
+
+        cost = cls_cost + reg_cost
+        cost = torch.nan_to_num(cost)
+        return cost, gt_permute_idx
+
     def __call__(self, preds: dict, gts: dict, ignore_cls_cost: bool):
 
         # classification and bboxcost.

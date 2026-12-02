@@ -478,9 +478,29 @@ def _guide_scores(mc, human):
     return g
 
 
-def score_token(mc, cands, margins=True, guide=False):
+def _two_frame_ec(cur_states, prev_states, dt_s, interval):
+    """수정(2026-11-16): 안전·승차감 가중 GRPO 보상(docs/grpo_navsim_safe_20261116.md) — 공식 SceneAggregator._compute_two_frame_comfort
+    (scene_aggregator.py:47–75)와 같은 규칙으로 후보 K 개 각각의 두 프레임 확장 편안함(EC, 1.0/0.0)을 계산한다.
+    cur_states (K, 41, S) = 이 프레임 후보의 시뮬레이션 상태(전역), prev_states (41, S) = 직전 프레임(0.5 s 전) 배포 궤적의 시뮬레이션 상태,
+    dt_s = 두 프레임 metric cache 시각 차. 공식처럼 0 < dt < 0.55 가 아니면 오류(조용히 넘어가지 않음)."""
+    if not 0 < dt_s < 0.55:
+        raise ValueError(f"EC 프레임 간격 {dt_s} s — 공식 규칙 0 < dt < 0.55 위반")
+    o = round(dt_s / interval)
+    cur = np.asarray(cur_states, np.float64)[:, :-o]
+    prev = np.asarray(prev_states, np.float64)[o:]
+    n = cur.shape[1]
+    ts = np.arange(n) * interval
+    prev_b = np.broadcast_to(prev[None], cur.shape).copy()
+    return CM.ego_is_two_frame_extended_comfort(cur, prev_b, ts).astype(np.float64)
+
+
+def score_token(mc, cands, margins=True, guide=False, ec_req=None):
     """한 장면의 후보 (K,8,3) 채점 → dict(모듈 docstring 의 출력).
-    수정(2026-11-06): guide=True 면 §7 단계 ③ 안내 궤적(PDM-Closed 0.5 s × 8, 사람)과 그 점수를 더한다(별도 묶음)."""
+    수정(2026-11-06): guide=True 면 §7 단계 ③ 안내 궤적(PDM-Closed 0.5 s × 8, 사람)과 그 점수를 더한다(별도 묶음).
+    수정(2026-11-16): ec_req(dict, 기본 None = 종전 출력 그대로)가 주어지면 키 3 개를 더한다(기존 키 값 불변):
+      keep_states (41, S) = 후보 ec_req["keep_idx"] 의 시뮬레이션 상태(다음 프레임 EC 의 '직전 궤적'),
+      start_time_s = mc.timepoint.time_s(공식 start_time),
+      ec (K,) = ec_req["prev_states"] 가 있으면 공식 규칙의 EC(1/0), 없으면 NaN(공식: 직전 프레임 없음 → EC 가중 0)."""
     sampling, sim, scorer, traffic = _W["sampling"], _W["simulator"], _W["scorer"], _W["traffic"]
     ego0 = mc.ego_state
     t0 = ego0.time_point
@@ -547,6 +567,18 @@ def score_token(mc, cands, margins=True, guide=False):
     out["lat_dev_wp_m"] = np.abs(fr[..., 1]).mean(-1)
     if guide:
         out.update(_guide_scores(mc, human))
+    if ec_req is not None:   # 수정(2026-11-16): 안전·승차감 가중 보상용 EC·직전 궤적 상태(요청할 때만)
+        ki = int(ec_req["keep_idx"])
+        if not 0 <= ki < K:
+            raise ValueError(f"keep_idx {ki} 가 후보 0..{K - 1} 밖")
+        out["keep_states"] = np.array(simulated[1 + ki], np.float64)
+        out["start_time_s"] = float(mc.timepoint.time_s)
+        ps = ec_req.get("prev_states")
+        if ps is None:
+            out["ec"] = np.full(K, np.nan)
+        else:
+            out["ec"] = _two_frame_ec(simulated[1:], ps, out["start_time_s"] - float(ec_req["prev_time_s"]),
+                                      sampling.interval_length)
     return out
 
 
@@ -580,11 +612,13 @@ def _pair_fail(mc, cand):
 def _job(args):
     tok, path, cands, verify = args[:4]
     guide = args[4] if len(args) > 4 else False   # 수정(2026-11-06): 단계 ③ 안내 궤적 채점 선택
+    ec_req = args[5] if len(args) > 5 else None   # 수정(2026-11-16): EC 요청(안전·승차감 가중 보상) — 없으면 종전과 같다
     t = time.time()
     mc = load_cache(path)
     t_load = time.time() - t
     t = time.time()
-    out = score_token(mc, cands, _W["margins"], guide=guide)
+    out = score_token(mc, cands, _W["margins"], guide=guide) if ec_req is None else \
+        score_token(mc, cands, _W["margins"], guide=guide, ec_req=ec_req)   # 수정(2026-11-16): #이전 첫 줄만
     t_score = time.time() - t
     if verify:
         for k in range(len(cands)):

@@ -55,7 +55,11 @@ def require_gpu_env(allow_cpu=False):
         if not s.isdigit():
             raise SystemExit(f"[거부] CUDA_VISIBLE_DEVICES={cvd}: 정수 인덱스만 허용(UUID 는 GPU0 여부를 확인할 수 없다).")
         if int(s) == 0:
-            raise SystemExit(f"[거부] CUDA_VISIBLE_DEVICES={cvd} 에 GPU0 포함 — GPU0 사용 금지(사용자 규칙).")
+            # 수정(2026-11-09): GPU0(공용) 사용은 HIPAD_ALLOW_GPU0=1 일 때만 허용 — scripts/common.sh check_gpu 와 같은 규칙.
+            #   B2D 교사 SFT fold 를 GPU0 으로 나누는 실행(train_sft_b2d.gpu_override)이 이 값을 그 프로세스에만 켠다. 미설정이면 종전대로 거부.
+            if os.environ.get("HIPAD_ALLOW_GPU0", "0") == "1":
+                continue
+            raise SystemExit(f"[거부] CUDA_VISIBLE_DEVICES={cvd} 에 GPU0 포함 — GPU0 사용 금지(사용자 규칙). 공용 GPU0 은 HIPAD_ALLOW_GPU0=1 일 때만.")
     return "cuda"
 
 
@@ -776,27 +780,99 @@ def base_of(m):
     return m.get_base_model() if hasattr(m, "get_base_model") else m
 
 
-def embed_inputs(model, input_ids, pixel_values=None, image_grid_thw=None, vision_no_grad=True):
+def visual_per_image(base, pixel_values, image_grid_thw):
+    """# 수정(2026-11-09): hold-out 시각 캐시 — embed_inputs 의 이미지 단위 시각 인코더 호출을 함수로 분리(계산·순서 그대로).
+    캐시를 채울 때와 캐시 없이 평가할 때 같은 함수를 불러, 영상 특징이 같은 커널·같은 모양으로 계산되게 한다."""
+    import torch
+    pv = pixel_values.type(base.visual.get_dtype())
+    sizes = [int(t * h * w) for t, h, w in image_grid_thw.tolist()]
+    if sum(sizes) != pv.shape[0]:
+        raise ValueError(f"패치 수 {sum(sizes)} != pixel_values {pv.shape[0]}")
+    return torch.cat([base.visual(p, grid_thw=g[None]) for p, g in zip(pv.split(sizes), image_grid_thw)], 0)
+
+
+def embed_inputs(model, input_ids, pixel_values=None, image_grid_thw=None, vision_no_grad=True,
+                 image_feats=None):  # 수정(2026-11-09): hold-out 시각 캐시 — image_feats(미리 계산한 영상 특징) 선택 인자. None = 종전 그대로
     """Qwen2VLForConditionalGeneration.forward 의 임베딩·영상 병합 부분과 같은 계산(transformers 4.46.3)."""
     import torch
     base = base_of(model)
     emb = base.model.embed_tokens(input_ids)
-    if pixel_values is not None:
+    if image_feats is not None:  # 수정(2026-11-09): hold-out 시각 캐시 — 동결 시각 인코더 출력을 다시 계산하지 않는다(값은 아래 경로와 비트 동일)
+        img = image_feats
+    elif pixel_values is not None:
         ctx = torch.no_grad() if vision_no_grad else torch.enable_grad()
         with ctx:
             # 수정(2026-10-15 밤): 이미지 단위로 시각 인코더를 돌린다. 시각 어텐션은 이미지마다 독립(블록 대각 마스크)이라 결과는
             #   묶어서 돌린 것과 수학적으로 같다. 묶어 돌리면 SDPA 경로가 배치 전체 패치(예: 8 × 12장 × 720 = 69,120)의
             #   어텐션 행렬을 한 번에 만들어 fp32 에서 284 GiB 할당 → OOM(10-15 시험 실행 실측). 근본 원인 제거.
-            pv = pixel_values.type(base.visual.get_dtype())
-            sizes = [int(t * h * w) for t, h, w in image_grid_thw.tolist()]
-            if sum(sizes) != pv.shape[0]:
-                raise ValueError(f"패치 수 {sum(sizes)} != pixel_values {pv.shape[0]}")
-            img = torch.cat([base.visual(p, grid_thw=g[None]) for p, g in zip(pv.split(sizes), image_grid_thw)], 0)
+            img = visual_per_image(base, pixel_values, image_grid_thw)  # 수정(2026-11-09): hold-out 시각 캐시 — 같은 계산을 함수로 #이전 pv·sizes 검사·torch.cat(base.visual(...)) 를 여기서 직접
+    if image_feats is not None or pixel_values is not None:  # 수정(2026-11-09): hold-out 시각 캐시 #이전 (병합은 if pixel_values 블록 안)
         m = input_ids == base.config.image_token_id
         if int(m.sum()) != img.shape[0]:
             raise ValueError(f"영상 토큰 {int(m.sum())} != 영상 특징 {img.shape[0]}")
         emb = emb.masked_scatter(m.unsqueeze(-1).expand_as(emb), img.to(emb.dtype))
     return emb
+
+
+class HoldoutVisualCache:
+    """# 수정(2026-11-09): hold-out 시각 캐시 — SFT hold-out 평가에서 동결 시각 인코더(블록+merger, LoRA·학습 대상 아님) 출력을
+    표본 token 별로 한 번만 계산해 CPU 에 둔다. 평가마다 같은 영상에 같은 동결 가중치를 다시 적용하던 계산(평가 FLOP 의 절반가량)을 없앤다.
+    값: 처음 계산 = embed_inputs 와 같은 visual_per_image 호출 → 캐시 사용 시 영상 특징이 비트 동일 → 손실도 비트 동일.
+    안전: (1) 만들 때 시각 파라미터가 모두 requires_grad=False 인지, (2) 매 평가 전 시각 파라미터의 (data_ptr, _version) 이
+    만들 때와 같은지(제자리 갱신·교체 감지) — 다르면 예외. (3) 표본마다 image_grid_thw 와 pixel_values 검사합(float64 합·제곱합)을
+    기록하고 다시 쓸 때 대조 — 다르면 예외(자료 변경 감지). 건너뛰거나 다시 계산하지 않는다."""
+
+    def __init__(self, model, n_images):
+        base = base_of(model)
+        self.base, self.n_images = base, int(n_images)
+        self.params = list(base.visual.parameters())
+        bad = [n for n, p in base.visual.named_parameters() if p.requires_grad]
+        if bad:
+            raise RuntimeError(f"hold-out 시각 캐시: 시각 인코더 파라미터가 학습 대상이다 {bad[:3]} — 캐시 불가")
+        self.fp = [(p.data_ptr(), p._version) for p in self.params]
+        self.store = {}
+        self.hits = self.misses = 0
+
+    def check(self):
+        cur = [(p.data_ptr(), p._version) for p in self.params]
+        if cur != self.fp or any(p.requires_grad for p in self.params):
+            raise RuntimeError("hold-out 시각 캐시: 시각 인코더 파라미터가 캐시를 만든 뒤 바뀌었다 — 캐시 무효(원인 확인 필요)")
+
+    @staticmethod
+    def _sig(pv, thw):
+        import torch
+        x = pv.detach().to(torch.float64)
+        return (tuple(map(tuple, thw.tolist())), float(x.sum()), float((x * x).sum()), int(pv.shape[0]))
+
+    def features(self, tokens, pixel_values, image_grid_thw, device):
+        """배치(표본 순서 = tokens)의 영상 특징 (Σ영상 토큰, D). 없는 표본만 계산해 채운다."""
+        import torch
+        B = len(tokens)
+        if image_grid_thw.shape[0] != B * self.n_images:
+            raise ValueError(f"영상 {image_grid_thw.shape[0]} != 표본 {B} × {self.n_images}")
+        sizes = [int(t * h * w) for t, h, w in image_grid_thw.tolist()]
+        per = [sum(sizes[i * self.n_images:(i + 1) * self.n_images]) for i in range(B)]
+        pvs = pixel_values.split(per)
+        out = []
+        for i, tk in enumerate(tokens):
+            thw = image_grid_thw[i * self.n_images:(i + 1) * self.n_images]
+            sig = self._sig(pvs[i], thw)
+            ent = self.store.get(tk)
+            if ent is None:
+                with torch.no_grad():
+                    f = visual_per_image(self.base, pvs[i].to(device), thw.to(device))
+                self.store[tk] = (sig, f.cpu())
+                self.misses += 1
+                out.append(f)
+            else:
+                if ent[0] != sig:
+                    raise RuntimeError(f"hold-out 시각 캐시: 표본 {tk} 의 영상 입력이 캐시와 다르다 {ent[0][:1]} vs {sig[:1]}")
+                self.hits += 1
+                out.append(ent[1].to(device, non_blocking=False))
+        return torch.cat(out, 0)
+
+    def nbytes(self):
+        return sum(v[1].numel() * v[1].element_size() for v in self.store.values())
 
 
 def position_ids_for(model, input_ids, image_grid_thw, attention_mask, rope):
@@ -813,7 +889,8 @@ def position_ids_for(model, input_ids, image_grid_thw, attention_mask, rope):
 
 def lm_forward(model, batch, rope="mrope", output_hidden_states=False):
     base = base_of(model)
-    emb = embed_inputs(model, batch["input_ids"], batch.get("pixel_values"), batch.get("image_grid_thw"))
+    emb = embed_inputs(model, batch["input_ids"], batch.get("pixel_values"), batch.get("image_grid_thw"),
+                       image_feats=batch.get("image_feats"))  # 수정(2026-11-09): hold-out 시각 캐시 — collate 는 이 키를 만들지 않으므로 종전 경로 불변
     pos = position_ids_for(model, batch["input_ids"], batch.get("image_grid_thw"), batch["attention_mask"], rope)
     return base.model(input_ids=None, inputs_embeds=emb, attention_mask=batch["attention_mask"], position_ids=pos,
                       use_cache=False, output_hidden_states=output_hidden_states, return_dict=True)

@@ -283,6 +283,8 @@ def main():
     if args.cfg_options:
         cfg.merge_from_dict(args.cfg_options)
     F.import_plugin(cfg)
+    # tools/test.py:184-186 과 같게(스모크 대조에서 이것이 빠지면 test.py 대비 궤적 최대 0.048 m 차 — cuDNN 알고리즘 선택 차이)
+    torch.backends.cudnn.benchmark = bool(cfg.get("cudnn_benchmark", False))
     if cfg.data.test.type not in ("NavsimTeacherDataset", "NavsimDataset"):
         raise ValueError(f"NAVSIM config 가 아니다(data.test.type={cfg.data.test.type})")
     if args.precision == "fp32":
@@ -300,6 +302,7 @@ def main():
         return
 
     stats = dict(config=args.config, checkpoint=args.checkpoint, precision=args.precision, quant=args.quant, scope=args.scope,
+                 cudnn_benchmark=torch.backends.cudnn.benchmark,
                  limit_scenes=args.limit_scenes, fp16_cfg=str(cfg.get("fp16", None)), neck_dtype=cfg.model.get("neck_dtype"),
                  torch=torch.__version__, gpu=torch.cuda.get_device_name(0), started=time.strftime("%Y-%m-%d %H:%M:%S"))
     hooks = {}

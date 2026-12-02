@@ -1,6 +1,6 @@
 # 수정(2026-10-15): 경로 이동 models/map/target.py → models/head/online_map/target.py (소스 정리, 동작 동일).
 import torch
-from ...common.sync_free import dev_const, to_device_async, gather_to_host  # 수정(2026-11-09): gather_to_host 추가(정합 비용 일괄 전송). 수정(2026-10-10): 동기화 제거(속도) — 값 동일, models/common/sync_free.py 참조
+from ...common.sync_free import dev_const, to_device_async, gather_to_host, to_device_async_many, lsa_many, pack_index, block_transpose  # 수정(2026-11-10): 정합 일괄 H2D·스레드 정합·표본별 전치 배치 도우미 추가. 수정(2026-11-09): gather_to_host 추가(정합 비용 일괄 전송). 수정(2026-10-10): 동기화 제거(속도) — 값 동일, models/common/sync_free.py 참조
 import numpy as np
 import torch.nn.functional as F
 from scipy.optimize import linear_sum_assignment
@@ -41,8 +41,86 @@ class SparsePoint3DTarget(BaseTargetWithDenoising):
         st = self.prepare(cls_preds, pts_preds, cls_targets, pts_targets)
         return self.finish(st, gather_to_host(st["costs"]))
 
-    def prepare(self, cls_preds, pts_preds, cls_targets, pts_targets):
-        """# 수정(2026-11-09): 종전 sample() 의 비용 계산 부분(코드·연산 순서 그대로). st["costs"] = 표본별 비용(GPU) 또는 None."""
+    def pack_gt(self, cls_targets, pts_targets, device):
+        """# 수정(2026-11-10): 학습 속도 — 지도 GT 를 표본 순서대로 이어 붙인다(라벨 (N,), 원 좌표 (N, P, 40), 정규화 좌표, 표본 번호).
+        normalize_line 은 원소별 식이라 이어 붙인 뒤 한 번 해도 표본별로 한 값과 비트까지 같다. GT 는 층과 무관해 층 간 공유한다.
+        순열 수 P 가 표본마다 다르거나 비용 설정이 일괄 계산을 지원하지 않으면 None(→ 종전 표본별 경로)."""
+        cost = getattr(self.assigner, "cost", None)
+        if not (hasattr(cost, "packed_supported") and cost.packed_supported()):
+            return None
+        pts_targets = [x.flatten(2, 3) if len(x.shape)==4 else x for x in pts_targets]
+        if any(x.dim() != 3 for x in pts_targets) or len({tuple(x.shape[1:]) for x in pts_targets}) != 1:
+            return None
+        if any(len(t) != len(x) for t, x in zip(cls_targets, pts_targets)):
+            return None
+        pk = pack_index([len(t) for t in cls_targets], device)
+        labels = torch.cat([t.to(device=device) for t in cls_targets])
+        pts = torch.cat([t.to(device=device) for t in pts_targets])
+        pk.update(labels=labels, pts=pts, pts_norm=self.normalize_line(pts))
+        return pk
+
+    def prepare(self, cls_preds, pts_preds, cls_targets, pts_targets, gt="unset"):
+        """# 수정(2026-11-10): 학습 속도 — 표본 32 개 반복(표본마다 normalize_line 2 회 + 비용 커널 약 20 개 발사; 프로파일 match_cost
+        #   59 + 35, normalize_line 15 ms/iter)을 이어 붙인 GT 에 대한 일괄 계산(MapQueriesCost.packed)으로 바꿨다.
+        #   st["costs"] = [표본별 전치 블록을 이어 붙인 비용(block_transpose)], st["perm"] = 순열 번호 (N, num_pred); 행 offs[i]:offs[i+1] 의 전치가 종전 표본 i 의
+        #   비용·순열 (num_pred, G_i) 와 비트까지 같다(근거: match_cost.MapQueriesCost.packed). 지원하지 않는 설정이면 종전 경로.
+        #   gt: pack_gt 결과(층 간 공유; 기본 "unset" 이면 여기서 만든다, None 이면 종전 경로)."""
+        if isinstance(gt, str):
+            gt = self.pack_gt(cls_targets, pts_targets, pts_preds.device)
+        if gt is None:
+            return self._prepare_legacy(cls_preds, pts_preds, cls_targets, pts_targets)
+        cost, perm = self.assigner.cost.packed(
+            cls_preds, self.normalize_line(pts_preds), gt["labels"], gt["pts_norm"], gt["sid"])
+        return dict(costs=[block_transpose(cost.detach(), gt)], perm=perm, gt=gt, cls_preds=cls_preds, pts_preds=pts_preds,
+                    cls_targets=cls_targets)
+
+    def cost_mats(self, st, host_costs):
+        """# 수정(2026-11-10): host_costs[0](block_transpose 결과) → 표본별 정합 입력 (num_pred, G_i) C 연속 float32 뷰(종전과 같은 값), GT 0 개 → None."""
+        gt, flat = st["gt"], host_costs[0]
+        num_pred, offs = st["cls_preds"].shape[1], gt["offs"]
+        return [None if g == 0 else flat[offs[i] * num_pred:offs[i + 1] * num_pred].reshape(num_pred, g)
+                for i, g in enumerate(gt["lens"])]
+
+    def index_arrays(self, st, assigns):
+        """# 수정(2026-11-10): 정합 결과 → [평탄 행 번호 b*num_pred+pred_idx, 이어 붙인 GT 번호 offs[b]+target_idx, pred_idx] (CPU int64)."""
+        gt = st["gt"]
+        num_pred = st["cls_preds"].shape[1]
+        flat_rows, gidx, rows = [], [], []
+        for i, a in enumerate(assigns):
+            if a is None:
+                continue
+            r, c = np.asarray(a[0], dtype=np.int64), np.asarray(a[1], dtype=np.int64)
+            flat_rows.append(r + i * num_pred); gidx.append(c + gt["offs"][i]); rows.append(r)
+        cat = lambda xs: np.concatenate(xs) if xs else np.zeros(0, np.int64)
+        return [cat(flat_rows), cat(gidx), cat(rows)]
+
+    def build(self, st, assigns, dev):
+        """# 수정(2026-11-10): 종전 finish 의 목표 생성을 표본 반복 없이 한 번에. 일대일 정합이라 (표본, pred) 쌍이 겹치지 않고,
+        각 원소에 쓰는 값(같은 GT 의 라벨, 같은 순열 번호로 고른 원 좌표, 가중치 1)이 종전과 같다."""
+        cls_preds, pts_preds, cls_targets, gt = st["cls_preds"], st["pts_preds"], st["cls_targets"], st["gt"]
+        flat_rows, gidx, rows = dev
+        bs, num_pred, num_cls = cls_preds.shape
+        output_cls_target = cls_targets[0].new_ones([bs, num_pred], dtype=torch.long) * num_cls
+        output_box_target = pts_preds.new_zeros(pts_preds.shape)
+        output_reg_weights = pts_preds.new_zeros(pts_preds.shape)
+        if len(flat_rows) > 0:
+            permute_idx = st["perm"][gidx, rows]
+            output_cls_target.view(-1)[flat_rows] = gt["labels"][gidx]
+            output_box_target.view(bs * num_pred, -1)[flat_rows] = gt["pts"][gidx, permute_idx]
+            output_reg_weights.view(bs * num_pred, -1).index_fill_(0, flat_rows, 1.0)
+        return output_cls_target, output_box_target, output_reg_weights
+
+    def finish(self, st, host_costs):
+        """# 수정(2026-11-10): 일괄 경로면 cost_mats → lsa_many → index_arrays → H2D 1 회 → build, 아니면 종전 finish(_finish_legacy)."""
+        if st.get("gt") is None:
+            return self._finish_legacy(st, host_costs)
+        assigns = lsa_many(self.cost_mats(st, host_costs))
+        arrs = self.index_arrays(st, assigns)
+        return self.build(st, assigns, to_device_async_many(arrs, st["pts_preds"].device))
+
+    def _prepare_legacy(self, cls_preds, pts_preds, cls_targets, pts_targets):
+        """# 수정(2026-11-09): 종전 sample() 의 비용 계산 부분(코드·연산 순서 그대로). st["costs"] = 표본별 비용(GPU) 또는 None.
+        # 수정(2026-11-10): 이름 prepare → _prepare_legacy(코드 그대로). 일괄 계산을 지원하지 않는 비용 설정에서만 쓴다."""
         pts_targets = [x.flatten(2, 3) if len(x.shape)==4 else x for x in pts_targets]
         # 수정(2026-10-10): 동기화 제거 — 표본별 비용 행렬을 모아 GPU→CPU 전송을 한 번으로 묶는다(정합 결과 동일).
         costs, permutes = [], []
@@ -57,8 +135,9 @@ class SparsePoint3DTarget(BaseTargetWithDenoising):
         return dict(costs=costs, permutes=permutes, cls_preds=cls_preds, pts_preds=pts_preds,
                     cls_targets=cls_targets, pts_targets=pts_targets)
 
-    def finish(self, st, host_costs):
-        """# 수정(2026-11-09): 종전 sample() 의 정합·목표 생성 부분. host_costs = st["costs"] 의 CPU numpy(같은 순서, None 유지)."""
+    def _finish_legacy(self, st, host_costs):
+        """# 수정(2026-11-09): 종전 sample() 의 정합·목표 생성 부분. host_costs = st["costs"] 의 CPU numpy(같은 순서, None 유지).
+        # 수정(2026-11-10): 이름 finish → _finish_legacy(코드 그대로)."""
         cls_preds, pts_preds, cls_targets, pts_targets = st["cls_preds"], st["pts_preds"], st["cls_targets"], st["pts_targets"]
         indices = []
         for cost, c, perm in zip(st["costs"], host_costs, st["permutes"]):

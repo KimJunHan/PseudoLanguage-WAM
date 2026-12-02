@@ -7,7 +7,7 @@ import numpy as np
 from mmcv.parallel import DataContainer as DC
 from mmdet.datasets.builder import PIPELINES
 
-__all__ = ["LoadQwenCacheNusc", "LoadTeacherCacheNusc", "TEACHER_CACHE_FOLDERS"]  # 수정(2026-10-16): 교사 캐시 7 폴더 · 토큰 유형 임베딩
+__all__ = ["LoadQwenCacheNusc", "LoadTeacherCacheNusc", "TEACHER_CACHE_FOLDERS", "TEACHER_CACHE_FOLDERS_EXT"]  # 수정(2026-11-26): 확장 목록 추가. 수정(2026-10-16): 교사 캐시 7 폴더 · 토큰 유형 임베딩
 
 
 @PIPELINES.register_module()
@@ -44,6 +44,11 @@ class LoadQwenCacheNusc(object):
 #   유형 번호는 "선택한 부분집합 안의 위치"가 아니라 전체 7 폴더 목록에서의 위치다 — 폴더 일부만 읽어도
 #   같은 폴더는 같은 번호(= 같은 유형 임베딩 행)를 쓴다.
 TEACHER_CACHE_FOLDERS = ("context", "detection", "tracking", "motion", "map", "plan", "action")
+# 수정(2026-11-26): 사용자 결정 "통합 세계 모델 교사 캐시 → 학생 재학습" — 새 폴더 wm_objects(유형 번호 7) 추가.
+#   기존 7 폴더 목록(TEACHER_CACHE_FOLDERS)과 번호 0..6 은 그대로 둔다(기존 config·검사·B2D 서버가 이 7 개 목록을 그대로 쓰므로
+#   비트 단위로 같은 동작). 확장 목록은 로더의 폴더 검사·순서·번호에만 쓴다 — wm_objects 를 고르지 않으면 종전과 같다.
+#   wm_objects 는 표본마다 고정 길이 L(_meta.json "L")에 물체 줄 토큰 + 0 패딩(attn_mask 0). 물체 0 개면 마스크 전부 0.
+TEACHER_CACHE_FOLDERS_EXT = TEACHER_CACHE_FOLDERS + ("wm_objects",)
 _META_LEN_KEYS = ("L", "length", "seq_len", "num_tokens")
 TEACHER_CONSTRAINT = "answer_grammar_v1"   # 수정(2026-10-16): 설계 검토 반영 — tools/vla_teacher/answer_grammar.CONSTRAINT_NAME 과 같은 값
 
@@ -72,6 +77,11 @@ def read_teacher_index(cache_root):
     return out
 
 
+# 분석: (2026-12-01, 주석만 추가) 데이터로더 단계의 교사 캐시 적재 = 학위논문 §5.4.1 '데이터로더', 캐시 생성 = §5.2 '학생 입력 전 산출물'.
+# 분석: 최종 경로 사용: nuScenes = 이 클래스(cache_root data/nuscenes/laq_cache, 7 폴더), NAVSIM = 같은 이 클래스(cache_root data/navsim/laq_cache,
+# 분석:   NavsimTeacherDataset 파이프라인), B2D = 하위 클래스 LoadTeacherCacheB2D(loading_b2d.py, data/bench2drive/laq_cache, 2 Hz 키프레임 조회).
+# 분석: 출력 qwen_hidden (1, L_tot, 1536) bf16 / qwen_mask (1, L_tot) / qwen_type (1, L_tot) → collate 뒤 SparseDetector._maybe_load_qwen_cache 에서
+# 분석:   (B, L_tot, 1536) 로 squeeze → metas 로 디코더에 전달 → QwenTokenAttn.project_kv 의 입력. 교사(Qwen2-VL-2B 병합 SFT) 자체는 학습·평가 중 돌지 않는다.
 @PIPELINES.register_module()
 class LoadTeacherCacheNusc(object):
     """수정(2026-10-16): 교사 캐시 7 폴더 · 토큰 유형 임베딩.
@@ -98,14 +108,15 @@ class LoadTeacherCacheNusc(object):
                  check_finite=True, require_index=True):
         import os
         self.cache_root = cache_root
-        folders = list(TEACHER_CACHE_FOLDERS if folders is None else folders)
-        unknown = [f for f in folders if f not in TEACHER_CACHE_FOLDERS]
+        folders = list(TEACHER_CACHE_FOLDERS if folders is None else folders)   # 기본 = 종전 7 폴더
+        # 수정(2026-11-26): 검사·번호는 확장 목록(wm_objects = 7) 기준. 앞 7 개의 번호는 종전과 같다.
+        unknown = [f for f in folders if f not in TEACHER_CACHE_FOLDERS_EXT]
         if unknown or not folders:
-            raise ValueError(f"LoadTeacherCacheNusc: 알 수 없는/빈 폴더 {unknown or folders} (허용 {TEACHER_CACHE_FOLDERS})")
-        order = [TEACHER_CACHE_FOLDERS.index(f) for f in folders]
+            raise ValueError(f"LoadTeacherCacheNusc: 알 수 없는/빈 폴더 {unknown or folders} (허용 {TEACHER_CACHE_FOLDERS_EXT})")
+        order = [TEACHER_CACHE_FOLDERS_EXT.index(f) for f in folders]
         if len(set(order)) != len(order) or order != sorted(order):
             # 조용히 재정렬하지 않는다 — 순서가 곧 K/V 배치이고 유형 번호와 결합된다.
-            raise ValueError(f"LoadTeacherCacheNusc: folders 는 중복 없이 고정 순서 {TEACHER_CACHE_FOLDERS} 를 따라야 한다: {folders}")
+            raise ValueError(f"LoadTeacherCacheNusc: folders 는 중복 없이 고정 순서 {TEACHER_CACHE_FOLDERS_EXT} 를 따라야 한다: {folders}")
         self.folders = folders
         self.type_ids = order
         self.hidden_dim = int(hidden_dim)

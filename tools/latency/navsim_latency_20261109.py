@@ -112,6 +112,58 @@ def build(a):
     return cfg, ds, dl, model, info
 
 
+def add_ego_input_buffer(fs, model):
+    """FastStudent(11-04 작성)의 고정 입력 버퍼에는 E2 자차 상태 입력(metas["ego_input"], 11-05 추가)이 없다 → graph 경로가
+    unified_decoder.forward 의 metas["ego_input"] 에서 KeyError(스모크 11-09 20:39). 기존 파일을 고치지 않고 이 인스턴스에만
+    같은 방식(고정 버퍼 + 매 프레임 copy_, static_metas_keys 에 추가)으로 붙인다. 모델에 ego_input_encoder 가 없으면 아무것도 안 한다."""
+    od = model.module.head.onedecoder_head
+    if getattr(od, "ego_input_embed_cfg", None) is None:
+        return
+    alloc0, stage0 = fs._alloc, fs._stage
+
+    def _alloc(data):
+        alloc0(data)
+        _, t = fs._unwrap(data)
+        if "ego_input" not in t:
+            raise KeyError("ego_input_embed 모델인데 데이터에 ego_input 이 없다(test pipeline Collect 확인)")
+        fs.S["ego_input"] = torch.empty_like(t["ego_input"], device=fs.dev)
+        fs.static_metas_keys = tuple(fs.static_metas_keys) + ("ego_input",)
+
+    def _stage(data):
+        out = stage0(data)
+        _, t = fs._unwrap(data)
+        fs.S["ego_input"].copy_(t["ego_input"], non_blocking=False)
+        return out
+    fs._alloc, fs._stage = _alloc, _stage
+
+
+def run_equiv(a, fs, model, dl):
+    import student_fast
+    from student_bench_navsim import flat
+    _, _, _, ref, _ = build(a)
+    ref.module.load_state_dict(model.module.state_dict())
+    student_fast.install_global_patches(ref.module)
+    worst, rows = {}, []
+    it = iter(dl)
+    with torch.no_grad():
+        for i in range(a.equiv):
+            data = next(it)
+            o1 = flat(fs(data)); o2 = flat(ref(return_loss=False, rescale=True, **data))
+            if set(o1) != set(o2):
+                raise RuntimeError(f"출력 키 다름: {sorted(set(o1) ^ set(o2))[:10]}")
+            d = {k: (float(np.abs(o1[k] - o2[k]).max()) if o1[k].shape == o2[k].shape and o1[k].size else
+                     (0.0 if o1[k].shape == o2[k].shape else float("inf"))) for k in o1}
+            for k, v in d.items():
+                worst[k] = max(worst.get(k, 0.0), v)
+            rows.append(dict(i=i, reset=bool(fs.last_reset), max=max(d.values()) if d else 0.0))
+    res = dict(equiv_frames=a.equiv, equiv_worst=worst, equiv_rows=rows, variant=a.variant, config=a.config, checkpoint=a.checkpoint,
+               time=time.strftime("%Y-%m-%d %H:%M:%S"))
+    json.dump(res, open(a.out, "w"), indent=1, ensure_ascii=False, default=str)
+    k = max(worst, key=worst.get)
+    print(f"[equiv] {a.variant}: 최대 차 {worst[k]:.3g} (키 {k}), 계획 키 최대 "
+          f"{max([v for kk, v in worst.items() if 'plan' in kk] or [0.0]):.3g}, reset {sum(r['reset'] for r in rows)} -> {a.out}", flush=True)
+
+
 def teacher_table(specs, periods, student):
     out = []
     for spec in specs or []:
@@ -146,7 +198,10 @@ def main():
     ap.add_argument("--periods", default="1,2,4,8")
     ap.add_argument("--require-idle", action="store_true", help="시작 전 물리 GPU 에 다른 연산 프로세스가 있으면 멈춘다")
     ap.add_argument("--max-gpu-gb", type=float, default=20.0)
+    ap.add_argument("--equiv", type=int, default=0, help=">0: 시간 대신 graph 출력과 같은 가중치 원본 eager 출력을 앞 N 프레임 비교(결정적 DAF)")
     a = ap.parse_args()
+    if a.equiv and (a.variant == "eager" or a.quant != "none"):
+        raise SystemExit("--equiv 는 graph 변형·양자화 없음에서만")
     if osp.exists(a.out):
         raise FileExistsError(a.out)
     if a.max_gpu_gb > 0:
@@ -167,8 +222,14 @@ def main():
     else:
         from student_bench_navsim import make_navsim_fast
         from student_equiv import VARIANTS
+        if a.equiv:
+            import student_fast
+            student_fast._DetDAF.on = True   # 진단 전용 결정적 DAF(student_bench_navsim --det_daf 와 같음) — 시간 측정에는 쓰지 않음
         fs = make_navsim_fast(model, **VARIANTS[a.variant])
+        add_ego_input_buffer(fs, model)
         run = fs
+    if a.equiv:
+        return run_equiv(a, fs, model, dl)
     mon = Monitor(); mon.start()
     steady, resets, first = [], [], []
     torch.cuda.reset_peak_memory_stats()

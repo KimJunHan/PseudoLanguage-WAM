@@ -34,6 +34,15 @@ checkpoint_epoch_interval = 20   # ./train.py 와 같음(> 6 에폭 → 학습 �
 
 # data 는 아래 (5) 블록에 한 번에 적는다(같은 파일 안 재대입은 병합되지 않음).
 optimizer_config = dict(cumulative_iters=cumulative_iters)
+# 수정(2026-11-12): optimizer step CPU 비용 절감 — mmcv 기본 생성기는 paramwise_cfg 가 있으면 파라미터마다 그룹을 하나씩 만들어
+#   (B2D 1단계 1,613·2단계 2,250 그룹) AdamW 가 그룹마다 _multi_tensor_adam 을 따로 부른다(1단계 프로파일 step 당 CPU 약 330 ms)
+#   (results/diag_b2d_s1_util_20261112/run/opt_step_detail.txt). GroupedOptimizerConstructor(mmdet3d_plugin/apis/grouped_optimizer_constructor.py)
+#   는 mmcv 규칙 그대로 파라미터별 lr·weight_decay·betas·eps 를 만든 뒤 값이 같은 그룹끼리만 합친다(lr 2e-4·wd 0.01·img_backbone ×0.5 불변).
+#   fused·foreach 는 지정하지 않는다(= 지금과 같은 None → torch 가 CUDA 파라미터에 foreach _multi_tensor_adam 을 고름, 수식 동일).
+#   fused=False 를 적으면 torch 2.7 adam() 이 foreach 기본값 선택을 건너뛰어 for-loop _single_tensor_adam 으로 바뀐다(수치·속도 다름).
+#   검증 results/diag_b2d_grouped_opt_20261112/(파라미터별 하이퍼파라미터 동일, 6 step 파라미터·Adam 상태 비트 일치).
+#   이 config 로 시작한 런 도중에 이 줄을 넣거나 빼지 말 것(그룹 수가 바뀌면 optimizer 상태 재개 불가). load_from(가중치만)은 무관.
+optimizer = dict(constructor="GroupedOptimizerConstructor")
 lr_config = dict(warmup_iters=500 * cumulative_iters)                    # 2,000 micro-iter = step 500
 runner = dict(max_iters=num_iters_per_epoch * num_epochs)                # 176,064 = step 44,016
 checkpoint_config = dict(interval=num_iters_per_epoch)

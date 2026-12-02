@@ -86,9 +86,17 @@ def main():
             dd = np.array([tabs[0][k][0] - tabs[1][k][0] for k in sorted(keys)])
             seeds_diff[name] = dict(mean_s0=float(np.mean([tabs[0][k][0] for k in keys])),
                                     mean_s1=float(np.mean([tabs[1][k][0] for k in keys])), mean_abs_token_diff=float(np.abs(dd).mean()))
-        sub_stats[name] = {s: dict(mean=float(np.mean([np.mean([t[k][1][s] for t in tabs]) for k in keys])),
-                                   fail_rate=float(np.mean([np.mean([t[k][1][s] < 1.0 for t in tabs]) for k in keys])))
-                           for s in SUBS if all(s in t[next(iter(keys))][1] for t in tabs)}
+        # 수정(2026-11-15): 하위 점수 칸이 빈 토큰이 있다(공식 CSV 의 two_frame_extended_comfort 는 navtest 12,146 중 2,106 토큰이 빈 칸,
+        #   공식 average_all_frames 행도 그 토큰을 빼고 평균 — full_s0 실측 0.852888 일치). 첫 토큰 하나로 열 존재를 판정해 KeyError 가 났다.
+        #   하위 점수마다 모든 시드 CSV 에 값이 있는 토큰만 평균·실패율에 넣고 그 토큰 수 n 을 함께 낸다(공식 평균과 같은 처리).
+        #   EPDMS(score)·1차/2차 검정은 이 블록을 쓰지 않아 영향 없음.
+        sub_stats[name] = {}
+        for s in SUBS:
+            ks = [k for k in keys if all(s in t[k][1] for t in tabs)]
+            if not ks:
+                continue
+            sub_stats[name][s] = dict(mean=float(np.mean([np.mean([t[k][1][s] for t in tabs]) for k in ks])),
+                                      fail_rate=float(np.mean([np.mean([t[k][1][s] < 1.0 for t in tabs]) for k in ks])), n=len(ks))
     toks = sorted(next(iter(runs.values())))
     for n, r in runs.items():
         if set(r) != set(toks):

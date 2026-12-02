@@ -327,6 +327,16 @@ def main():
         def _daf_grad_aware(*args):
             return disp.orig(*args) if (torch.is_grad_enabled() and not FORCE_DET_GRAD[0]) else disp(*args)
         agg.DAF = _daf_grad_aware
+        # 수정(2026-11-13): G2-3c 반복 기울기 차(최대 1.6e-7~1.6e-5, 7 회 중 3 회 > 1e-5)의 근본 원인 = flash-attn 2.8.3 역전파
+        #   (deterministic=False 기본, dq 누적 순서가 실행마다 다름 — torch.use_deterministic_algorithms 경고에 안 잡힘).
+        #   정확 검사 전용으로 deterministic=True 를 넘긴다(학습·평가 경로는 그대로). 진단: 이 설정에서 반복 차 0(켬·끔, 3/3 회).
+        import functools
+        _fa = [m for m in list(sys.modules.values())
+               if getattr(m, "__name__", "").endswith("temporal_self_attn.flash_attention")
+               and hasattr(m, "flash_attn_unpadded_kvpacked_func")]
+        if len(_fa) != 1:
+            raise SystemExit(f"flash_attention 모듈 {len(_fa)} 개 — 결정적 역전파 설정 대상을 하나로 정할 수 없다")
+        _fa[0].flash_attn_unpadded_kvpacked_func = functools.partial(_fa[0].flash_attn_unpadded_kvpacked_func, deterministic=True)
     ds = RO.build_rl_dataset(cfg)
     if not getattr(det, "reset_bank_on_scene_change", False):
         raise SystemExit("reset_bank_on_scene_change=False — 배포 경로(§9.1) 가정과 다르다")

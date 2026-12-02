@@ -127,6 +127,10 @@ def parse_args(argv=None):
                     help="NAVSIM SFT 자료 폴더(make_sft_navsim_scene.py 산출). 주면 --fold A|B 필수, 분할 파일 기본 = NAVSIM 분할")
     ap.add_argument("--num_cams", type=int, default=None, help="프레임당 카메라 수. 기본 6(nuScenes) / --navsim_sft_dir 면 3")
     ap.add_argument("--pixels", type=int, default=None, help="영상 화소 예산. 기본 200·28·28 / --navsim_sft_dir 면 128·28·28")
+    # 수정(2026-11-09): hold-out 시각 캐시 — 기본 off = 종전 동작·메타 그대로. on = hold-out 표본의 동결 시각 인코더 출력을 처음 평가 때
+    #   CPU 에 저장해 다음 평가부터 재사용(손실 비트 동일, 평가 시간 절감). 재개 인자 비교(_RESUME_KEYS)에는 넣지 않는다(학습·선택 불변).
+    ap.add_argument("--holdout_vis_cache", choices=["off", "on"], default="off",
+                    help="hold-out 평가에서 동결 시각 인코더 출력 캐시(off = 종전). 결과 비트 동일, CPU 메모리 ≈ 표본당 영상 토큰×1536×4 B")
     args = ap.parse_args(argv)
     resolve_navsim_args(args)  # 수정(2026-10-29): NAVSIM 교사 SFT
     if args.diag and "--log_every" not in (argv if argv is not None else sys.argv):  # 수정(2026-10-16): SFT 발산 원인 진단
@@ -311,13 +315,17 @@ def diag_grads(lora_named, tok_p, tok, n_base):  # 수정(2026-10-16): SFT 발�
                 g_tok_rows_nonzero=int((rows > 0).sum()))
 
 
-def evaluate_holdout(pm, dl, device, rope):
+def evaluate_holdout(pm, dl, device, rope, vis_cache=None):  # 수정(2026-11-09): hold-out 시각 캐시 — vis_cache(None = 종전 그대로)
     import torch
     pm.eval()
     tot, n, acc_n, acc_s, act_s, act_n = 0.0, 0, 0, 0.0, 0.0, 0
+    if vis_cache is not None:  # 수정(2026-11-09): hold-out 시각 캐시 — 시각 가중치가 캐시 생성 뒤 바뀌었으면 예외
+        vis_cache.check()
     with torch.no_grad():
         for batch in dl:
             b = {k: (v.to(device) if hasattr(v, "to") else v) for k, v in batch.items()}
+            if vis_cache is not None:  # 수정(2026-11-09): hold-out 시각 캐시 — 영상 특징을 캐시에서(없으면 같은 함수로 계산해 채움)
+                b["image_feats"] = vis_cache.features(batch["tokens"], b["pixel_values"], b["image_grid_thw"], device)
             loss, nt, st = sft_loss(pm, b, rope)
             tot += loss.item() * nt; n += nt
             acc_s += st["acc"] * nt; acc_n += nt
@@ -428,7 +436,8 @@ def main(argv=None):
                 lora=dict(r=args.lora_r, alpha=args.lora_alpha, dropout=args.lora_dropout, targets=args.lora_targets),
                 new_token_init=args.new_token_init,
                 # 수정(2026-10-29): NAVSIM 교사 SFT — nuScenes 는 종전과 같은 args(NAVSIM 인자 키 제외)·키 순서, NAVSIM 은 num_cams 추가
-                args={k: v for k, v in vars(args).items() if args.navsim_sft_dir is not None or k not in _NAVSIM_ARG_KEYS},
+                args={k: v for k, v in vars(args).items() if (args.navsim_sft_dir is not None or k not in _NAVSIM_ARG_KEYS)
+                      and not (k == "holdout_vis_cache" and v == "off")},  # 수정(2026-11-09): hold-out 시각 캐시 — off 면 메타 args 종전 그대로 #이전 if args.navsim_sft_dir is not None or k not in _NAVSIM_ARG_KEYS},
                 trainable=summ, **({} if args.navsim_sft_dir is None else dict(num_cams=args.num_cams, run_id=run_id)))
     from sft_common import save_meta as _sm
     _sm(out / "teacher_meta.json", **meta)
@@ -448,6 +457,21 @@ def main(argv=None):
     mk_dl = lambda: DataLoader(ds_tr, batch_sampler=sampler, num_workers=args.workers, collate_fn=col,  # noqa: E731
                                pin_memory=(device.type == "cuda"), persistent_workers=False)
     dl_ho = DataLoader(ds_ho, batch_size=args.batch, shuffle=False, num_workers=args.workers, collate_fn=col)
+    vis_cache = None  # 수정(2026-11-09): hold-out 시각 캐시
+    if args.holdout_vis_cache == "on":
+        if ds_ho.n_images == 0:
+            raise SystemExit("--holdout_vis_cache on 인데 영상 없는 표본(text_only)")
+        from sft_common import HoldoutVisualCache
+        vis_cache = HoldoutVisualCache(pm, ds_ho.n_images)
+        print(f"[holdout_vis_cache] on: hold-out {len(ho)} 표본 × {ds_ho.n_images} 영상, 첫 평가에서 채움(CPU)", flush=True)
+
+    def eval_ho():  # 수정(2026-11-09): hold-out 시각 캐시 — 두 평가 호출 지점(학습 중 hold-out·에폭 끝) 공통(vis_cache None 이면 종전과 같은 호출)
+        t_ev = time.time()
+        r = evaluate_holdout(pm, dl_ho, device, args.rope, vis_cache)
+        if vis_cache is not None:
+            print(f"[holdout_vis_cache] {time.time() - t_ev:.1f} s, 적중 {vis_cache.hits} / 계산 {vis_cache.misses}, "
+                  f"CPU {vis_cache.nbytes() / 2**30:.2f} GiB", flush=True)
+        return r
 
     steps_per_epoch = math.ceil(len(sampler) / args.accum)
     total = args.max_steps or int(math.ceil(steps_per_epoch * args.epochs))
@@ -637,7 +661,7 @@ def main(argv=None):
                 print(json.dumps(rec), flush=True); log_f.write(json.dumps(rec) + "\n"); log_f.flush()
             best_now = False  # 수정(2026-10-29): 2차 검토 — best 가 바뀐 step 은 latest 도 저장하고, 순서는 latest → best
             if step % args.holdout_every == 0 or step == total:
-                ev = evaluate_holdout(pm, dl_ho, device, args.rope)
+                ev = eval_ho()  # 수정(2026-11-09): hold-out 시각 캐시 #이전 evaluate_holdout(pm, dl_ho, device, args.rope)
                 ev.update(step=step, epoch=epoch, kind="holdout")
                 print(json.dumps(ev), flush=True); log_f.write(json.dumps(ev) + "\n"); log_f.flush()
                 if ev["loss"] < best:
@@ -652,7 +676,7 @@ def main(argv=None):
         start_batch = 0
         sampler.skip = 0
         if not done:
-            ev = evaluate_holdout(pm, dl_ho, device, args.rope)
+            ev = eval_ho()  # 수정(2026-11-09): hold-out 시각 캐시 #이전 evaluate_holdout(pm, dl_ho, device, args.rope)
             ev.update(step=step, epoch=epoch, kind="holdout_epoch_end")
             print(json.dumps(ev), flush=True); log_f.write(json.dumps(ev) + "\n"); log_f.flush()
             epoch += 1
