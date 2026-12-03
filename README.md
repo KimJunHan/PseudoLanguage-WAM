@@ -14,20 +14,7 @@ The model outputs a planned trajectory and represents it as a sequence of action
 
 - **C1: geometry-grounded teacher tokens.** The fine-tuned teacher's hidden tokens enter the student's shared query pool (detection, map, motion, planning) through gated cross-attention.
 - **C2: teacher Gaussian scene for perception (under evaluation).** Current and future teacher geometry is turned into Gaussians and splatted into each camera view. A one-step MeanFlow model predicts and corrects camera features 1–3 s ahead from real past features, and the predicted views are fed into temporal perception (detection, tracking, map). Pre-registered screening is in progress. Earlier variants that refined boxes post hoc did not pass their gates, and no gain is claimed.
-- **C3: teacher-guided diffusion planning.** The teacher Gaussian scene shapes the anchor noise for truncated-diffusion candidate generation, and teacher tokens drive candidate selection. The nuScenes selection stack passed its pre-registered gate, and the teacher-shuffle and teacher-off controls attribute part of the gain to the teacher.
-
-## Results
-
-| Benchmark | Metric | PseudoLanguage-WAM | HiP-AD (paper) |
-|---|---|---|---|
-| nuScenes val (perception) | detection mAP / NDS | 0.4248 / 0.5339 | 0.424 / 0.535 |
-| nuScenes val (open-loop planning) | L2 (m) / collision (%) | 0.39 / 0.050 &dagger; | 0.56 / 0.07 |
-| NAVSIM navtest | EPDMS | 91.08 | – |
-| NAVSIM navhard | EPDMS | 36.03 | – |
-| Bench2Drive, 220 routes (closed loop) | driving score / success rate (%) | 78.31 / 51.36 | 86.77 / 69.09 |
-
-nuScenes and NAVSIM values are means over 3 seeds with a ResNet-50 backbone. The Bench2Drive value is the mean of the two teacher folds for the final GRPO model, and it is below HiP-AD in closed loop.
-&dagger; The teacher prompt contains ego-state sentences (speed, acceleration, yaw rate), so this result belongs to the ego-status category and is not directly comparable to methods that do not use ego status.
+- **C3: teacher-guided diffusion planning.** The teacher Gaussian scene shapes the anchor noise for truncated-diffusion candidate generation, and teacher tokens drive candidate selection. Each component is tested against teacher-shuffle and teacher-off controls.
 
 ## Qualitative results
 
@@ -43,7 +30,7 @@ nuScenes and NAVSIM values are means over 3 seeds with a ResNet-50 backbone. The
 
 ![Bench2Drive](docs/assets/videos/bench2drive.gif)
 
-The clips are rendered from saved evaluation outputs. The nuScenes clip uses the seed-0 model with splat rescoring, which is an earlier planning selection than the one in the table. The NAVSIM clip uses the seed-0 model of the earlier 90.60 selection stack, and it shows one of the largest replacement-judge gains, so it does not represent average performance.
+The clips are rendered from saved evaluation outputs of seed-0 models and are shown for illustration only.
 The nuScenes and NAVSIM (nuPlan/OpenScene) imagery comes from datasets licensed under CC BY-NC-SA 4.0. It is shown here for non-commercial research purposes, with attribution to Motional (nuScenes, nuPlan) and the OpenScene/NAVSIM authors. Bench2Drive frames are rendered in CARLA.
 
 ## Code layout
