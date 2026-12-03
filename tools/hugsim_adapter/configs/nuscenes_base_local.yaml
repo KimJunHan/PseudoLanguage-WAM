@@ -1,0 +1,11 @@
+# 수정(2026-12-03): HUGSIM 타당성 검사 — 원본 configs/sim/nuscenes_base.yaml 의 경로만 이 서버로 바꾼 사본
+realcar_path: /home1/irteam/data-vol1/src/HUGSIM_data/3DRealCar
+model_base: /home1/irteam/data-vol1/src/HUGSIM_data/scenes/nuscenes
+uniad_path: none
+vad_path: none
+ltf_path: none
+output_dir: /home1/irteam/data-vol1/src/HiP-AD/results/hugsim_feasibility_20261203
+# 수정(2026-12-03): HD 지도 — 원본 configs/sim/nuscenes_base.yaml 의 version 은 trajdata 이름 nusc_trainval(v1.0-trainval 로 잘못 옮겼던 것 바로잡음), 경로는 이 서버 nuScenes
+HD_map:
+  path: /home1/irteam/data-vol1/src/HiP-AD/data/nuscenes
+  version: nusc_trainval
