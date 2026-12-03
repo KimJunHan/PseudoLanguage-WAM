@@ -11,6 +11,8 @@ import sys
 
 import numpy as np
 
+SEEDS = (0,)   # 수정(2026-12-03 19:4x): 사용자 지시 "3시드 절대하지마라 한번만" — 시드 0 단일 실행 구 vs 새
+
 REB = "results/rebaseline_scenereset_20261203"
 OLD = dict(eval="results/eval_prevfinal_m{s}_ema_det_sel", rr="results/nusc_teacher_rerank_20261201", v3="results/selstack_20261203_v3")
 NEW = dict(eval=REB + "/eval_m{s}_sel", eval_dep=REB + "/eval_m{s}_dep", rr=REB + "/rerank", v3=REB + "/selstack_v3")
@@ -57,7 +59,7 @@ def student_plan(d):
 
 def collect(P, tag):
     out = {}
-    for s in range(3):
+    for s in SEEDS:
         r = {}
         ed = P["eval"].format(s=s)
         r["percep"] = last_metrics(ed) if os.path.exists(os.path.join(ed, "results.pkl")) else None
@@ -76,7 +78,7 @@ def collect(P, tag):
 
 def agg(per, path):
     vals = []
-    for s in range(3):
+    for s in SEEDS:
         v = per[f"s{s}"]
         for k in path:
             v = v.get(k) if isinstance(v, dict) else None
@@ -86,7 +88,7 @@ def agg(per, path):
     if any(v is None for v in vals):
         return None
     a = np.array(vals, np.float64)
-    return dict(mean=a.mean(0).tolist(), std=a.std(0, ddof=1).tolist(), per_seed=a.tolist())
+    return dict(mean=a.mean(0).tolist(), std=(a.std(0, ddof=1) if len(a) > 1 else np.zeros_like(a[0])).tolist(), per_seed=a.tolist())
 
 
 def main():
@@ -103,7 +105,7 @@ def main():
     res["summary"] = summ
     os.makedirs(REB, exist_ok=True)
     json.dump(res, open(os.path.join(REB, "report_nusc.json"), "w"), indent=1)
-    f = lambda x, i=None, d=4: "–" if x is None else (f"{x['mean'][i]:.{d}f} ± {x['std'][i]:.{d}f}" if i is not None else f"{x['mean']:.{d}f} ± {x['std']:.{d}f}")
+    f = lambda x, i=None, d=4: "–" if x is None else (f"{x['mean'][i]:.{d}f}" if i is not None else f"{x['mean']:.{d}f}")
     print("| 지표 | 구 규약 | 새 규약 |\n|---|---|---|")
     for k in ("mAP", "NDS", "map_mAP", "AMOTA", "AMOTA_raw"):
         print(f"| {k} | {f(summ['old'][k])} | {f(summ['new'][k])} |")

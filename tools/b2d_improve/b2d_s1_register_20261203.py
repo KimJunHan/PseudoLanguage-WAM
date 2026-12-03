@@ -34,6 +34,18 @@ class SparsePlanDecoderS1(_rf.SparsePlanDecoderRescoreFix):
     def __init__(self, **kwargs):
         if kwargs.get("allcol_debounce", 0):
             raise ValueError("S1 은 allcol_debounce 를 쓰지 않는다")
+        # 수정(2026-12-03): 단일 모델 규칙 — nuScenes 배포 재채점(splat)에서도 같은 디코더 클래스를 쓸 수 있게 한다.
+        #   RescoreFix 는 box 만 받으므로 box 로 생성한 뒤 splat 으로 되돌린다. splat 경로(rescore_splat)는 원본 그대로이고
+        #   RescoreFix 의 box rescore 는 불리지 않으므로 exclude_classes 가 있으면 조용히 무효가 된다 → 그 경우는 오류.
+        mode = kwargs.get("rescore_mode", "box")
+        if mode == "splat":
+            if tuple(kwargs.get("exclude_classes", ()) or ()):
+                raise ValueError("splat 모드에서 exclude_classes 는 적용되지 않는다 — 빈 값만 허용")
+            super().__init__(**dict(kwargs, rescore_mode="box"))
+            if self.splat_sigma_v is None or self.splat_penalty is None:
+                raise ValueError("rescore_mode='splat' 은 splat_sigma_v·splat_penalty 가 필요하다")
+            self.rescore_mode = "splat"
+            return
         super().__init__(**kwargs)
 
     def rescore_speed(self, speed_dict, det_output, motion_output):

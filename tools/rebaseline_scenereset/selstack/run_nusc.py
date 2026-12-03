@@ -27,7 +27,7 @@ from tools.rebaseline_scenereset.selstack.adapters import nusc as NA  # noqa: E4
 
 W = NA.OUT
 RR = NA.RR
-SEEDS = (0, 1, 2)
+SEEDS = (0,)   # 수정(2026-12-03 19:4x): 사용자 지시 "3시드 절대하지마라 한번만" — 재기준은 시드 0 단일 실행. 원본 (0, 1, 2)
 GROUPS = ("risk", "score", "len", "traj", "ego", "ecpen", "featcos", "ctx", "ag")
 TAUS = [0.1, 0.2, 0.3, 0.5, 1.01]          # 1.01 = 안전 필터 끔
 DELTA = 0.1

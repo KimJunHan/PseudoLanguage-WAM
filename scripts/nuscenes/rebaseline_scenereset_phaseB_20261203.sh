@@ -8,6 +8,8 @@ source /home1/irteam/data-vol1/hipad_env.sh > /dev/null 2>&1 || { echo "hipad_en
 cd /home1/irteam/data-vol1/src/HiP-AD_refactor
 set -u; set -o pipefail
 G=${1:?GPU}
+# 수정(2026-12-03 19:4x): 사용자 지시 "3시드 절대하지마라 한번만해라" — 시드 0 만(S 목록). 시드 1·2 기록·머리·입력 생성 안 함.
+S="0"
 [ "$G" = 1 ] && { echo "GPU1 금지"; exit 1; }
 REB=results/rebaseline_scenereset_20261203; RW=$REB/rerank; SN=$REB/selstack/nusc; L=$REB/logs
 PY=/home1/irteam/data-vol1/anaconda3/envs/hipad_bw/bin/python
@@ -16,14 +18,13 @@ export PYTHONPATH=. OPENBLAS_CORETYPE=SkylakeX
 log() { echo "[$(date '+%F %T')] $*" | tee -a $L/phaseB_steps.log; }
 die() { log "실패: $*"; exit 1; }
 gpu_env() { export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=$G; [ "$G" = 0 ] && export HIPAD_ALLOW_GPU0=1; return 0; }
-log "전수 기록 6 개 대기"
-until [ -f $RW/dump_s0_train/dump.pt ] && [ -f $RW/dump_s1_train/dump.pt ] && [ -f $RW/dump_s2_train/dump.pt ] \
-   && [ -f $RW/dump_s0_val/dump.pt ] && [ -f $RW/dump_s1_val/dump.pt ] && [ -f $RW/dump_s2_val/dump.pt ]; do
-    grep -l "실패\|Traceback" $L/dump_*.log > /dev/null 2>&1 && die "전수 기록 실패 표시"
+log "전수 기록 시드 0 (train·val) 대기"
+until [ -f $RW/dump_s0_train/dump.pt ] && [ -f $RW/dump_s0_val/dump.pt ]; do
+    grep -l "실패\|Traceback" $L/dump_s0_*.log > /dev/null 2>&1 && die "전수 기록 실패 표시"
     sleep 120
 done
 log "prep(CPU)"
-for s in 0 1 2; do
+for s in $S; do
     for sp in train val; do
         [ -f $RW/prep_s${s}_$sp.npz ] && continue
         ( CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 nice -n 10 $PY tools/nusc_teacher_rerank/prep.py --seed $s --split $sp --workers 12 \
@@ -35,10 +36,10 @@ done
 gpu_env
 export RERANK_W=$(realpath $RW) RERANK_ALLOW_GPU=$G OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
 for cmd in select final; do
-    log "머리 $cmd (시드 3 개 동시, 군 G/S/O 차례)"
+    log "머리 $cmd (시드 3 개 동시, 군 G 만 — 사용자 결정 12-03 ~18시: 교사 섞기 S·끔 O 군 제외)"
     PIDS=()
-    for s in 0 1 2; do
-        ( for arm in G S O; do
+    for s in $S; do
+        ( for arm in G; do
               [ $cmd = select ] && [ -f $RW/choice_s${s}_$arm.json ] && continue
               [ $cmd = final ] && [ -f $RW/final_s${s}_$arm.npz ] && continue
               $PY tools/nusc_teacher_rerank/head.py $cmd $s $arm >> $L/head_${cmd}_s$s.log 2>&1 || exit 1
@@ -47,7 +48,7 @@ for cmd in select final; do
     rc=0; for p in "${PIDS[@]}"; do wait $p || rc=1; done
     [ $rc = 0 ] || die "머리 $cmd"
 done
-CUDA_VISIBLE_DEVICES="" $PY tools/nusc_teacher_rerank/head.py judge > $L/head_judge.log 2>&1 || die "머리 judge"
+CUDA_VISIBLE_DEVICES="" $PY tools/rebaseline_scenereset/head_judge_GB.py > $L/head_judge.log 2>&1 || die "머리 judge(G vs B)"
 log "머리 judge: $(tail -1 $L/head_judge.log)"
 log "선택 스택 입력(D·EC·kin)"
 source scripts/navsim/navsim_env.sh > /dev/null 2>&1
@@ -57,15 +58,15 @@ job() { local s=$1 sp=$2
     ( source /home1/irteam/data-vol1/hipad_env.sh > /dev/null 2>&1; CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 nice -n 10 $PY $T/run_nusc.py kin $s $sp ) || return 1
 }
 PIDS=()
-for s in 0 1 2; do for sp in val train; do job $s $sp > $L/ss_prep_s${s}_$sp.log 2>&1 & PIDS+=($!); done; done
+for s in $S; do for sp in val train; do job $s $sp > $L/ss_prep_s${s}_$sp.log 2>&1 & PIDS+=($!); done; done
 rc=0; for p in "${PIDS[@]}"; do wait $p || rc=1; done
 [ $rc = 0 ] || die "선택 스택 입력"
 source /home1/irteam/data-vol1/hipad_env.sh > /dev/null 2>&1
 gpu_env
 log "머리 OOF(train)"
-for s in 0 1 2; do OMP_NUM_THREADS=8 $PY $T/adapters/nusc_head_oof.py --seed $s > $L/head_oof_s$s.log 2>&1 || die "head_oof s$s"; log "$(tail -1 $L/head_oof_s$s.log | cut -c1-300)"; done
+for s in $S; do OMP_NUM_THREADS=8 $PY $T/adapters/nusc_head_oof.py --seed $s > $L/head_oof_s$s.log 2>&1 || die "head_oof s$s"; log "$(tail -1 $L/head_oof_s$s.log | cut -c1-300)"; done
 log "CTX"
-for s in 0 1 2; do for sp in train val; do CUDA_VISIBLE_DEVICES="" $PY $T/adapters/nusc_ctx.py --seed $s --split $sp > $L/ctx_s${s}_$sp.log 2>&1 || die "ctx s$s $sp"; done; done
+for s in $S; do for sp in train val; do CUDA_VISIBLE_DEVICES="" $PY $T/adapters/nusc_ctx.py --seed $s --split $sp > $L/ctx_s${s}_$sp.log 2>&1 || die "ctx s$s $sp"; done; done
 V=$REB/selstack_v3
 export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=16 MKL_NUM_THREADS=16
 log "v3 grid"
@@ -74,9 +75,7 @@ wait
 for k in 3 10 30; do [ -f $V/grid_k$k.json ] || die "grid κ$k"; done
 $PY $T/run_nusc_v3.py choose > $V/choose.log 2>&1 || die "choose"
 log "v3 choose: $(tail -1 $V/choose.log | cut -c1-400)"
-for c in lang_shuf lang_off; do nice -n 10 $PY $T/run_nusc_v3.py contrast $c > $V/contrast_$c.log 2>&1 & done
-wait
-for c in lang_shuf lang_off; do [ -f $V/contrast_$c.json ] || die "contrast $c"; done
+# 수정(2026-12-03 ~18시): 사용자 결정 — 교사 섞기·끔 대조(contrast) 단계 제외. judge 는 상류(머리 G) 대비만.
 export OMP_NUM_THREADS=32 MKL_NUM_THREADS=32
 $PY $T/run_nusc_v3.py judge > $V/judge.log 2>&1 || die "v3 judge"
 log "v3 judge 끝"

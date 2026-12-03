@@ -29,7 +29,7 @@ from tools.rebaseline_scenereset.selstack import run_nusc_v2 as V2  # noqa: E402
 W = os.path.join(ROOT, "results/rebaseline_scenereset_20261203/selstack_v3")
 SEEDS = V2.SEEDS
 GROUPS = V2.GROUPS
-CONTRASTS = V2.CONTRASTS
+CONTRASTS = {}   # 수정(2026-12-03): 사용자 결정(~18시) — 교사 섞기·끔 대조 군을 모든 과정에서 제외(동결 뒤 C1/C2/C3 구성요소 절제만). 원본 V2.CONTRASTS
 TAU, LAM = 1.01, 1.0
 KAPPAS = [3.0, 10.0, 30.0]
 RHOS = [None, 0.01, 0.001, 0.0]

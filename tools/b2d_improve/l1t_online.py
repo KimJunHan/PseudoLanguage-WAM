@@ -20,10 +20,20 @@ for _p in ("tools/nusc_action_head", "tools/b2d_teacher_rerank", "tools/nusc_tea
         sys.path.insert(0, os.path.join(_R, _p))
 os.environ.setdefault("ACTION_DS", "b2d")
 os.environ.setdefault("RERANK_W", os.path.join(_R, "results/b2d_teacher_rerank_20261202"))
-import b2d_online as BO  # noqa: E402
 import common_b2d as CB  # noqa: E402
 from build_teacher_tokens_b2d import project  # noqa: E402
 import l1t_head_20261203 as LH  # noqa: E402
+
+
+def x0_33(rec):
+    """tools/nusc_action_head/b2d_online.x0_from 의 앞 33 열과 같은 식(head_v2 import 없이 — 'common' 모듈 이름 충돌 회피).
+    시험 test_l1t_online_20261203.py 가 prep_s0_val X0 와 비트 동일을 확인한다."""
+    cls = rec["cls"][None]; reg = rec["reg2"][None]; n, M = cls.shape
+    r12 = reg.reshape(n, M, 12)
+    rank = np.argsort(np.argsort(-cls, 1), 1).astype(np.float32); top = reg[np.arange(n), cls.argmax(1)]
+    x = np.concatenate([r12, r12 - r12.mean(1, keepdims=True), cls[..., None], rank[..., None],
+                        np.linalg.norm(reg - top[:, None], axis=-1), rec["coll_box"].astype(np.float32)[None, :, None]], -1)
+    return x.astype(np.float32)
 
 
 class _CurKeeper:
@@ -88,7 +98,7 @@ class L1TGate:
     def query(self):
         if self._rec is None or self._feat is None:
             raise RuntimeError("L1-T: 이번 틱 계획 기록 없음")
-        x0 = (BO.x0_from(self._rec)[..., :33] - self._mu) / self._sd
+        x0 = (x0_33(self._rec) - self._mu) / self._sd
         t = None
         if self.arm == "G":
             cur = self._cur

@@ -31,7 +31,7 @@ from tools.rebaseline_scenereset.selstack.adapters import nusc as NA  # noqa: E4
 WI = NA.OUT                                   # 입력(D·EC·F·머리 OOF·CTX)
 W = os.path.join(ROOT, "results/rebaseline_scenereset_20261203/selstack/nusc_v2")   # 산출
 RR = NA.RR
-SEEDS = (0, 1, 2)
+SEEDS = (0,)   # 수정(2026-12-03 19:4x): 사용자 지시 "3시드 절대하지마라 한번만" — 재기준은 시드 0 단일 실행. 원본 (0, 1, 2)
 GROUPS = ("risk", "score", "len", "traj", "ego", "ecpen", "featcos", "ctx", "map", "ag", "lang")   # NAVSIM 최종 models.pkl groups 와 같은 목록
 CONTRASTS = {"lang_shuf": tuple("langS" if g == "lang" else g for g in GROUPS), "lang_off": tuple(g for g in GROUPS if g != "lang")}
 TAUS = [0.1, 0.2, 0.3, 0.5, 1.01]          # 1.01 = 안전 필터 끔
