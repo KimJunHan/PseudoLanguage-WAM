@@ -1,0 +1,62 @@
+# 수정(2026-12-05): 사용자 결정(12-05) "NAVSIM 현 교사 C2 최종 — 1 단계 처음부터, DN 켬" — 새 파일. 사전 등록 docs/c2_final_navsim_prereg_20261205.md.
+#   = ../v2_teacher/stage1/train_e3_nuim_gtfilt_vz0_b32_1gpu.py(현재 NAVSIM 1 단계 레시피 GPU 1 장 판: batch 32 × 누적 2 = 64 표본/step, lr 4e-4,
+#     87,102 iter = 43,551 step, 예열 1,000 iter, EMA 0.999798/ramp 1,984, grad clip 25, fp16 ×32, VZ 0 고정·카메라 시야 GT 필터)
+#   + 검출 DN(nuScenes dn_final 과 같은 값: SparseBox3DTargetDN 그룹 5·시간 그룹 3, DNInstanceBank; 학습 전용 — eval forward 는 부모 그대로)
+#   + 통합 C2-R+E(nuScenes c2_final 과 같은 값: level 2·w_occ 1·w_mf 1·τ_prune 1.0·τ_split ln2·temp 0.03), 교사 장만 NAVSIM(GGS npz·GGS 보정표).
+#   Collect 에 gt_agent_fut_trajs·masks 추가(MeanFlow 미래 점유 표적; NAVSIM 2 단계 config 가 같은 데이터셋에서 이미 모으는 키). data 블록은 스크립트 생성.
+_base_ = ["../v2_teacher/stage1/train_e3_nuim_gtfilt_vz0_b32_1gpu.py"]
+custom_imports = dict(imports=["tools.c2_navsim_register"], allow_failed_imports=False)
+model = dict(head=dict(onedecoder_head=dict(
+    type="SparseOneDecoderDNC2RENavsim",
+    det_denoising=dict(enabled=True),
+    det_instance_bank=dict(type="DNInstanceBank"),
+    det_sampler=dict(type="SparseBox3DTargetDN", num_dn_groups=5, num_temp_dn_groups=3),
+    c2r=dict(level=2, w_occ=1.0, w_mf=1.0, geom="results/ggs_20261201/teacher_geom_navtrain.npz", calib="results/ggs_20261201/calib_teacher_geom.json"), c2re=dict(tau_prune=1.0, tau_split=0.6931471805599453, temp=0.03))))
+run_name = "hipad_navsim_c2final_stage1_ddp1"
+data = dict(train=dict(pipeline=[{'type': 'LoadMultiViewImageFromFiles', 'to_float32': True},
+ {'type': 'LoadPointsFromPcdNavsim', 'coord_type': 'LIDAR', 'load_dim': 5, 'use_dim': 5},
+ {'type': 'ResizeCropFlipImage'},
+ {'type': 'MultiScaleDepthMapGenerator', 'downsample': [4, 8, 16]},
+ {'type': 'BBoxRotation'},
+ {'type': 'PhotoMetricDistortionMultiViewImage'},
+ {'type': 'NormalizeMultiviewImage', 'mean': [123.675, 116.28, 103.53], 'std': [58.395, 57.12, 57.375], 'to_rgb': True},
+ {'type': 'CircleObjectRangeFilter', 'class_dist_thred': [55, 55, 55, 55, 55, 55, 55]},
+ {'type': 'ObjectHeightRangeFilter', 'z_range': (-5.0, 10.0)},
+ {'type': 'CameraFOVObjectFilter', 'margin_frac': 0.05, 'min_depth': 0.1, 'crop_top': 0.0, 'expect_cameras': ('CAM_L0', 'CAM_F0', 'CAM_R0')},
+ {'type': 'InstanceNameFilter', 'classes': ['vehicle', 'pedestrian', 'bicycle', 'traffic_cone', 'barrier', 'czone_sign', 'generic_object']},
+ {'type': 'VectorizeMap', 'roi_size': (60, 30), 'simplify': False, 'normalize': False, 'sample_num': 20, 'permute': True},
+ {'type': 'LoadTeacherCacheNusc',
+  'cache_root': 'data/navsim/laq_cache',
+  'folders': ['context', 'detection', 'tracking', 'motion', 'map', 'plan', 'action'],
+  'hidden_dim': 1536,
+  'expect_lens': None,
+  'meta_expect': {'context': {'prompt_mode': 'B', 'teacher_chain_verified': True, 'constrained_decoding': 'answer_grammar_v1'},
+                  'detection': {'prompt_mode': 'B', 'teacher_chain_verified': True, 'constrained_decoding': 'answer_grammar_v1'},
+                  'tracking': {'prompt_mode': 'B', 'teacher_chain_verified': True, 'constrained_decoding': 'answer_grammar_v1'},
+                  'motion': {'prompt_mode': 'B', 'teacher_chain_verified': True, 'constrained_decoding': 'answer_grammar_v1'},
+                  'map': {'prompt_mode': 'B', 'teacher_chain_verified': True, 'constrained_decoding': 'answer_grammar_v1'},
+                  'plan': {'prompt_mode': 'B', 'teacher_chain_verified': True, 'constrained_decoding': 'answer_grammar_v1'},
+                  'action': {'prompt_mode': 'B', 'teacher_chain_verified': True, 'constrained_decoding': 'answer_grammar_v1'}}},
+ {'type': 'NuScenesSparse4DAdaptor'},
+ {'type': 'Collect',
+  'keys': ['img',
+           'qwen_hidden',
+           'qwen_mask',
+           'qwen_type',
+           'timestamp',
+           'projection_mat',
+           'image_wh',
+           'gt_depth',
+           'focal',
+           'ego_status',
+           'ego_status_mask',
+           'gt_bboxes_3d',
+           'gt_labels_3d',
+           'gt_map_labels',
+           'gt_map_pts',
+           'gt_ego_fut_cmd',
+           'gt_ego_fut_trajs_2hz',
+           'gt_ego_fut_masks_2hz',
+           'gt_agent_fut_trajs',
+           'gt_agent_fut_masks'],
+  'meta_keys': ['T_global', 'T_global_inv', 'timestamp', 'instance_id', 'scene_token', 'token', 'stream_group']}]))
