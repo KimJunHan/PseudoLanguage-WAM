@@ -136,5 +136,5 @@ class SparseOneDecoderDNC2RP(SparseOneDecoderDNC2R):
             P = torch.maximum(P, _sample(sh[:, ch:ch + 1], pos[:, :, ti])[..., 0])
         P = P.clamp(0.0, 0.999)
         lp = Fn.logsigmoid(z.float()[:, 0]) + self.lam_occ * torch.log1p(-P)     # log σ(z') = log σ(z) + λ log(1 − P)
-        z_new = lp - torch.log(-torch.expm1(lp).clamp_min(1e-12))                 # z' = logit(exp(lp))
+        z_new = lp - torch.log((-torch.expm1(lp)).clamp_min(1e-12))               # z' = logit(exp(lp))  # 수정(12-05 추가 등록 2): 부호를 clamp 안으로 — 기존은 log(-1e-12)=NaN
         plan_output["classification"][-1] = z_new[:, None].to(z.dtype)
