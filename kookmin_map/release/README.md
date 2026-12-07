@@ -42,15 +42,16 @@ python smoke_test.py --dummy
 - 실차 리그 단안 거리: 학습 화각 크롭 + 리그별 1차 보정으로 편향 0.0 %, |오차| 1.9 %.
 - 라벨링 정책: Ignore 띠로 라벨러 간 GT↔배경 뒤집힘 9.7 → 0.2 % (지하 주차장).
 
-## 추가 결과 (2026-12-02 ~ 12-07, 발표 자료: HF `kookmin_map/data/paper/kookmin_hdmap_rl_presentation.pdf`)
+## 추가 결과 (2026-12-02 ~ 12-08, 발표 자료: HF `kookmin_map/data/paper/kookmin_hdmap_rl_presentation.pdf`)
 - 물체 밀집(dense): 최종 정책이 2D dense 30.2 % 로 무너짐 → 이어 학습 ft2(s0) CARLA dense 50.8 → 80.8 %, 기본 90.0 % 유지. 시드 편차 큼(2D dense 40–82 %).
 - WAM 궤적 추종 벤치마크(216 회): cascade + 잔차 PPO 횡오차 0.08 m, jerk 4.2 (B2D PID 0.13 m, 13.4).
 - WAM B2D 폐루프 6 경로(제어기만 교체): DS B2D PID 83.5 → cascade 72.3 → + 잔차 52.4. 원인 = 급정지 계획에 대한 제동 지연·약함, 잔차의 학습 분포.
-- 안전 병합(`WAM_SAFE=1`, 조향 cascade · 정지·출발 B2D 규칙): 병합만 DS 68.7. 출발 보조(`WAM_SAFE_LAUNCH=1`) · 제동 유지(`WAM_SAFE_HOLD=0.5`) 결과는 진행 중(TBD).
+- 안전 병합(`WAM_SAFE=1`, 조향 cascade · 정지·출발 B2D 규칙): 병합만 DS 68.7 → + 출발 보조(`WAM_SAFE_LAUNCH=1`) **86.7** (B2D PID 83.5 보다 높음, RC 100). 제동 유지(`WAM_SAFE_HOLD=0.5`) 추가는 72.4 로 나빠져 채택 안 함.
+- 교사·학생 경량화(재학습 없음, `rl/teacher_lite/context_engine.py`, `token_reduce.py`): 최종 모델 방식(답 생성 없이 Qwen 18 층 문맥) 448×896 × 6 장 교사 호출 442 ms (지금 v2 답 생성 4,129 ms). 논문 토큰 축소(HiSC·SMVP·Geo3DPruner 형)는 25 % 병합만 정밀도 경계선(−40 ms). 학생 틱 단계 측정 `rl/wam_cl/stage_timer.py`: 병목은 CPU 전처리 → `WAM_LITE_PRE=1`(`rl/wam_cl/student_lite.py`, JPEG 병렬 + GPU 전처리) 로 학생 496 → 206 ms/틱, 같은 6 경로 DS 86.7 그대로, 벽시계/게임 21 → 15 배. `WAM_LITE_IO=1` 은 시각화·매 틱 json 끔.
 
 ```bash
 # WAM 폐루프 (sv 컨테이너, 호스트 CARLA 2500, 경로는 절대 경로)
-WAM_SAFE=1 WAM_SAFE_LAUNCH=1 bash rl/wam_cl/run_cl.sh <이름> $PWD/rl/wam_cl/routes_ctrl6.xml $PWD/rl/wam_cl/wam_cascade_agent.py
+WAM_LITE_PRE=1 WAM_LITE_IO=1 WAM_SAFE=1 WAM_SAFE_LAUNCH=1 bash rl/wam_cl/run_cl.sh <이름> $PWD/rl/wam_cl/routes_ctrl6.xml $PWD/rl/wam_cl/wam_cascade_agent.py
 python3 report/make_stats_ctrl.py && python3 report/make_fig_ctrl.py
 ```
 

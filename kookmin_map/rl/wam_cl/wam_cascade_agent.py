@@ -6,6 +6,7 @@
 #              정지 계획(desired<0.4 m/s) 또는 급감속(v/desired > WAM_SAFE_RATIO, 기본 1.25) → B2D 제동(1.0)·가속 0,
 #              그 외 B2D 제동(1.1<v/desired≤비율) → 가속만 0(제동은 cascade). 조향은 항상 cascade.
 #            WAM_SAFE_HOLD=초 강제 제동 뒤 이 시간 동안 제동 1.0 유지(기본 0, 계획의 정지 신호 깜빡임 대응). merge 기록: 1 가속 차단, 2 강제 제동, 3 유지, 4 출발 보조
+#            WAM_LITE_PRE=1 학생 전처리 경량화(student_lite.py), WAM_LITE_IO=1 시각화·매 틱 json 끔(stage_timer.py)
 #            WAM_SAFE_LAUNCH=1 v<1 m/s 에서 그림자 B2D 가속이 더 크면 그것을 사용(강제 제동으로 선 뒤 cascade 가 출발 못 하는 문제)
 #   평가기 --agent 로 이 파일을 준다(run_cl.sh 셋째 인자). 틱별 기록: $SAVE_PATH/ctrl_<경로>.npz
 import os
@@ -19,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import torch113_compat  # noqa: E402,F401
 import controllers as C  # noqa: E402
 import residual_env as RE  # noqa: E402
+import stage_timer  # noqa: E402
 from hipad_b2d_laq_teacher_agent import LaQTeacherSparseAgent  # noqa: E402
 
 
@@ -52,10 +54,17 @@ class WamCascadeAgent(LaQTeacherSparseAgent):
         self.safe_hold = int(round(float(os.environ.get("WAM_SAFE_HOLD", "0")) / 0.05))   # 강제 제동 유지 틱(초 → 0.05 s 틱), 0 = 유지 없음
         self.hold_left = 0
         self.safe_launch = os.environ.get("WAM_SAFE_LAUNCH", "0") == "1"
+        if os.environ.get("WAM_LITE_PRE", "0") == "1":          # 학생 전처리 경량화(JPEG 병렬 + GPU 전처리, 재학습 없음) — stage_timer 보다 먼저
+            import student_lite
+            student_lite.install(self)
+        self.prof = stage_timer.install(self)
         print(f"[WamCascade] 제어기 cascade, 잔차 {p or '없음'}, 안전 병합 {self.safe} (비율 {self.safe_ratio}, 유지 {self.safe_hold} 틱, 출발 보조 {self.safe_launch})", flush=True)
 
     def run_step(self, input_data, timestamp):
+        self.prof["new_tick"]()
+        tw = time.perf_counter(); gap_ms = 1000 * (tw - self._tw_prev) if getattr(self, "_tw_prev", None) else 0.0; self._tw_prev = tw
         control = super().run_step(input_data, timestamp)       # 학생 계획 + B2D PID(버림)
+        base_ms = 1000 * (time.perf_counter() - tw)              # 학생 추론 (+ 0.5 s 마다 교사 호출) 벽시계 ms
         md = self.pid_metadata
         temp, spat = np.asarray(md["plan_temp"], float), np.asarray(md["plan_spat"], float)
         v = float(input_data["SPEED"][1]["speed"])
@@ -88,7 +97,7 @@ class WamCascadeAgent(LaQTeacherSparseAgent):
         elif self.safe_launch and v < 1.0 and control.throttle > float(th):   # 정지·저속 출발: cascade 가 출발 못 하면 B2D 가속 사용
             th, br, merge = float(control.throttle), 0.0, 4
         if merge != 2 and self.hold_left > 0: self.hold_left -= 1
-        self.clog[-1] = self.clog[-1] + (merge,)
+        self.clog[-1] = self.clog[-1] + (merge, base_ms, gap_ms) + self.prof["row"]()
         control.steer, control.throttle, control.brake = float(np.clip(st, -1, 1)), float(np.clip(th, 0, 1)), float(np.clip(br, 0, 1))
         md.update(ctrl="cascade" + ("+res" if self.pol is not None else "") + ("+safe" if self.safe else ""), merge=merge, steer=control.steer, throttle=control.throttle,
                   brake=control.brake, res=[float(act[0]), float(act[1])], ctrl_ms=ms)
@@ -100,7 +109,8 @@ class WamCascadeAgent(LaQTeacherSparseAgent):
             if self.clog:
                 out = os.path.join(os.environ.get("SAVE_PATH", "."), f"ctrl_{os.path.basename(str(self.save_path))}_{int(time.time())}.npz")
                 np.savez_compressed(out, log=np.array(self.clog, np.float32),
-                                    cols=np.array("step v steer th br b2d_steer b2d_th b2d_br res_d res_a ms merge".split()))
-                print(f"[WamCascade] 틱 {len(self.clog)}, 제어 계산 평균 {np.mean([r[-1] for r in self.clog]):.1f} ms → {out}", flush=True)
+                                    cols=np.array("step v steer th br b2d_steer b2d_th b2d_br res_d res_a ms merge base_ms gap_ms".split() + ["t_" + k for k in stage_timer.STAGES]))
+                print(f"[WamCascade] 틱 {len(self.clog)}, 제어 계산 평균 {np.mean([r[10] for r in self.clog]):.1f} ms → {out}", flush=True)
         finally:
+            self.prof["flush"]()
             super().destroy()

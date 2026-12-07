@@ -1,0 +1,20 @@
+{
+ "summary": [
+  {
+   "geom": "v4h:6",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "P": 3909,
+   "hf_ms": 1723.0,
+   "vis_ms": 1576.2,
+   "visb_ms": 549.5,
+   "hf_lm_ms": 146.7,
+   "ctx_ms": 148.2,
+   "ctxg_ms": 165.4,
+   "reuse_vis_ms": 284.6,
+   "reuse_total_ms": 442.4,
+   "cos_ctxg": 1.0,
+   "cos_ctxg_min": 1.0,
+   "peak_GB": 4.17
+  }
+ ]
+}

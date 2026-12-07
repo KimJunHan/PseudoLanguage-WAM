@@ -44,7 +44,7 @@ def clone(src, before):
 
 
 # 12-07 추가 슬라이드: 결론(_ALL[26]) 앞에 dense(1단), 추종 제어(2단, 결론 양식 복제), WAM 폐루프(1단)
-_EXTRA = {"dense": clone(_ALL[25], _ALL[26]), "trk": clone(_ALL[26], _ALL[26]), "wam": clone(_ALL[25], _ALL[26]), "safe": clone(_ALL[26], _ALL[26])}
+_EXTRA = {"dense": clone(_ALL[25], _ALL[26]), "trk": clone(_ALL[26], _ALL[26]), "wam": clone(_ALL[25], _ALL[26]), "safe": clone(_ALL[26], _ALL[26]), "light": clone(_ALL[26], _ALL[26])}
 # skel2 = skel + 영상 슬라이드 3 장(4: 데이터셋, 13: 시나리오, 18: 교착). S 는 기존 순서 그대로
 NEW = {"data": _ALL[3], "scen": _ALL[12], "post": _ALL[17], "carla": _ALL[20], "cat": _ALL[21], "p12": _ALL[22], "p34": _ALL[23], "park": _ALL[24], "hyb": _ALL[25]}
 S = [x for i, x in enumerate(_ALL) if i not in (3, 12, 17, 20, 21, 22, 23, 24, 25)]
@@ -471,14 +471,14 @@ text(s, *BL, [
     ("② 3D 높이·경사 모델", "h"), ("강건 노면 높이 + INS 층 분리 + 최소-최대 경사 경사로 + C¹ 도로 높이 → 교내 경사 중앙값 2.2 %, 층간 11–15 %", "c"),
     ("③ 실현 가능한 위험 제약", "h"), ("RSS 대향차 cost + 기준 운전 정규화 예산: 제약이 실현 가능함을 보이고(명제), 단일 λ 로 안정 학습", "c"),
     ("④ 실패 분해 → 하이브리드 → dense 이어 학습", "h"), (f"CARLA 성공 49 → 96 %, 충돌 0 % · 물체 밀집 CARLA {_T['final_s0']['carla_dense']['sr'] * 100:.0f} → {_T['dense_ft2_s0']['carla_dense']['sr'] * 100:.0f} % (기본 {_T['dense_ft2_s0']['carla']['sr'] * 100:.0f} % 유지)", "c"),
-    ("⑤ WAM 하위 제어 진단", "h"), (f"추종 벤치마크에서 우세한 계층 제어·잔차가 B2D 폐루프에서는 DS {_W['b2d_pid_ctrl6']['ds']:.1f} → {_W['cascade_ctrl6']['ds']:.1f} / {_W['cascade_res_ctrl6']['ds']:.1f}: 정지 요구 응답이 안전을 좌우함을 확인 → 안전 병합(B2D 제동 우선·출발 보조·제동 유지) 평가 중", "c")], size=12.5)
+    ("⑤ WAM 하위 제어 진단", "h"), (f"추종 벤치마크에서 우세한 계층 제어·잔차가 B2D 폐루프에서는 DS {_W['b2d_pid_ctrl6']['ds']:.1f} → {_W['cascade_ctrl6']['ds']:.1f} / {_W['cascade_res_ctrl6']['ds']:.1f}: 정지 요구 응답이 안전을 좌우함을 확인 → 안전 병합(조향 cascade, 강제 제동·출발 보조는 B2D 규칙) DS {_W['cascade_safel_ctrl6']['ds']:.1f}, B2D PID 보다 높음", "c")], size=12.5)
 text(s, *BR, [
     ("한계", "h"),
     ("• 인지는 HiP-AD 형 통계 오차 모델. 실제 검출 폐루프는 B2D 서버 평가와 연계", "c"),
     ("• dense 이어 학습은 시드 편차가 큼 (2D dense 40–82 %), 지금은 s0 하나만 CARLA 검증", "c"),
     ("• WAM 폐루프는 6 경로 1회 → 경로 수·반복이 적어 경향만 확인", "c"),
     ("다음 단계", "h"),
-    ("• WAM 하위 제어: 안전 병합 변형(출발 보조 · 0.5 s 제동 유지) 6 경로 결과 TBD → 최선안으로 선행차·급정지 포함 잔차 재학습 → B2D 220 경로 평가", "c"),
+    ("• WAM 하위 제어: 최선안(병합 + 출발 보조) 을 B2D 220 경로로 확인, 24330 추돌(계획 정지 신호 깜빡임)은 계획 쪽 평활도로 대응, 선행차·급정지 포함 잔차 재학습", "c"),
     ("• 최종 v4H 교사·학생(12-09/10 공개 예정)으로 교체, 교사 1 회 순전파 경로 가속", "c"),
     ("• dense 시드 안정화(BC 초기화), LiDAR 콘 검출 구현, 주간 bag 으로 노면표시 GT", "c")], size=12.5)
 
@@ -561,13 +561,13 @@ text(s, A[0] + A[2] / 2 + 0.1, A[1] + 3.0, A[2] / 2 - 0.1, 1.75, [
     ("다음: 급정지·저속 계획에서는 B2D 제동 규칙 우선(안전 병합, 다음 장), 선행차·급정지 계획을 넣어 잔차 재학습, 220 경로 서버 평가", "b")], size=11)
 s.notes_slide.notes_text_frame.text = "같은 WAM 계획에 제어기만 바꿔 B2D 폐루프를 돌렸습니다. 부드럽게 따라가는 제어기가 급정지 요구에는 늦게 반응해 추돌이 늘었습니다. 하위 제어에서 중요한 것은 추종 정확도보다 정지 요구에 대한 응답이라는 점을 확인했습니다."
 
-# ================================================================== Ⅵ. WAM 안전 병합 (B, 12-07 추가, 진행 중 결과 TBD)
+# ================================================================== Ⅵ. WAM 안전 병합 (B, 12-07 추가, 6 경로 결과 완료)
 s = _EXTRA["safe"]; W_ = CT["wam"]
 _ds = lambda n: f"{W_[n]['ds']:.1f}" if n in W_ else "TBD"
 frame(s, "Ⅵ. WAM 궤적 추종 ─ 안전 병합: 조향은 cascade, 정지·출발은 B2D 규칙", "WAM 제어",
       ["같은 계획으로 계산만 하던 그림자 B2D PID 의 제동·가속 판단을 cascade 출력에 병합 (조향은 항상 cascade, 추가 계산 없음)",
        f"6 경로 DS: 병합만 {_ds('cascade_safe_ctrl6')} (cascade {_ds('cascade_ctrl6')}) · + 출발 보조 {_ds('cascade_safel_ctrl6')} · + 제동 0.5 s 유지 {_ds('cascade_safelh_ctrl6')}"],
-      ["병합 규칙과 진단 과정", "6 경로 결과 (진행 중 = TBD)"])
+      ["병합 규칙과 진단 과정", "6 경로 결과"])
 text(s, *BL, [
     ("병합 규칙 (WAM_SAFE=1)", "h"),
     ("그림자 B2D 제동 & (desired < 0.4 m/s 또는 v / desired > 1.25) → 제동 1.0 · 가속 0", "c"),
@@ -575,9 +575,9 @@ text(s, *BL, [
     ("진단 1: 병합만 (끝남)", "h"),
     ("24340 은 13.9 → 60 으로 개선. 24330 은 여전히 추돌: WAM 계획의 정지 신호가 한 틱씩 깜빡임(3.95·4.05·4.45·4.65 s) → 병합도 한 틱만 제동, 계획이 계속 정지를 낸 것은 충돌 0.15 s 전(6.0 s)", "c"),
     ("28111 막힘(100 → 32): 강제 제동으로 완전히 선 뒤, 그림자 B2D 는 가속 0.3–0.5 를 내는데 cascade 의 정지 출발 논리가 출발 못 함", "c"),
-    ("보완 (진행 중)", "h"),
-    ("① 출발 보조 (WAM_SAFE_LAUNCH): v < 1 m/s 에서 B2D 가속이 크면 그것을 사용", "c"),
-    ("② 제동 유지 (WAM_SAFE_HOLD = 0.5 s): 강제 제동 뒤 0.5 s 동안 제동 1.0 유지 (정지 신호 깜빡임 대응)", "c")], size=11.5)
+    ("보완과 결과", "h"),
+    (f"① 출발 보조 (WAM_SAFE_LAUNCH): v < 1 m/s 에서 B2D 가속이 크면 그것을 사용 → 28111 32 → 100, 24340 60 → 100, DS {_ds('cascade_safel_ctrl6')} (B2D PID {_ds('b2d_pid_ctrl6')})", "c"),
+    (f"② 제동 유지 (WAM_SAFE_HOLD = 0.5 s): 강제 제동 뒤 0.5 s 제동 1.0 유지 → 오히려 DS {_ds('cascade_safelh_ctrl6')}: 26406 에서 교차로 안 정지가 길어져 차량 충돌 2 회(100 → 36), 24340 막힘 → 채택 안 함", "c")], size=11)
 RUNS = [("b2d_pid_ctrl6", "B2D PID"), ("cascade_ctrl6", "cascade"), ("cascade_safe_ctrl6", "병합"), ("cascade_safel_ctrl6", "+출발"), ("cascade_safelh_ctrl6", "+유지")]
 def _rds(n, rid):
     if n not in W_: return "TBD"
@@ -596,8 +596,42 @@ for row in rows[5:]:
 table(s, rows, BR[0], BR[1], BR[2], colw=[2.0, 0.9, 0.9, 0.9, 1.0, 1.25], size=10, rowh=0.27, hl_col=None)
 text(s, BR[0], BR[1] + 3.1, BR[2], 0.95, [
     ("• 열은 누적(병합 → +출발 보조 → +0.5 s 제동 유지), 경로별 칸은 DS. 6 경로 1 회라 경로 하나가 평균을 크게 흔듦 → 최선안은 B2D 220 경로로 확인", "c"),
-    ("• 해석·결론은 결과(TBD) 확인 뒤 갱신. 계획의 정지 신호 깜빡임은 제어기만으로 다 못 막을 수 있음 → 계획 쪽 평활도 후보", "c")], size=10.5)
-s.notes_slide.notes_text_frame.text = "제어기 교체에서 드러난 정지 응답 문제를 막기 위해 B2D 의 제동 규칙을 cascade 에 병합했습니다. 병합만으로는 계획의 정지 신호 깜빡임과 정지 후 재출발 문제가 남아, 출발 보조와 제동 유지를 추가해 평가 중입니다."
+    ("• 최선 = 병합 + 출발 보조: 조향은 cascade(부드러운 추종), 정지·출발 판단은 B2D 규칙. 남은 24330 추돌은 계획의 정지 신호 깜빡임 → 제어기가 아니라 계획 쪽 평활도 문제", "c")], size=10.5)
+s.notes_slide.notes_text_frame.text = "제어기 교체에서 드러난 정지 응답 문제를 막기 위해 B2D 의 제동 규칙을 cascade 에 병합했습니다. 병합만으로는 정지 후 재출발을 못 하는 문제가 남아 출발 보조를 더했고, 이 조합이 6 경로 평균 86.7 점으로 B2D PID 83.5 점보다 높았습니다. 제동 유지는 교차로 안 정지를 길게 만들어 오히려 나빠져 채택하지 않았습니다."
+
+# ================================================================== Ⅵ. 교사·학생 동시 폐루프를 위한 경량화 (12-07 추가, 학습 없음)
+s = _EXTRA["light"]
+import glob as _g, numpy as _np
+_TL = os.path.join(R, "..", "rl", "teacher_lite", "results_ctx")
+_RB = {r["cfg"]: r for r in json.load(open(f"{_TL}/reduce_bench.json"))["summary"]} if os.path.exists(f"{_TL}/reduce_bench.json") else {}
+def _prof(name):                                            # 학생 단계별 ms 중앙값(교사 호출 틱 제외), 없으면 None
+    fs = sorted(_g.glob(os.path.join(R, "..", "rl", "wam_cl", "runs", name, "save", "ctrl_*.npz")))
+    if not fs: return None
+    L = _np.concatenate([_np.load(f)["log"][1:] for f in fs]); L = L[L[:, 12] < 1500]
+    return dict(base=float(_np.median(L[:, 12])), **{k: float(_np.median(L[:, 14 + i])) for i, k in enumerate(("jpeg", "teacher", "pipe", "model", "json", "vis"))}) if L.shape[1] >= 20 else None
+P0, P1, P2 = _prof("prof_io0"), _prof("prof_io1"), _prof("cascade_safel_lite_ctrl6")
+_pm = lambda P, k: f"{P[k]:.0f}" if P else "TBD"
+frame(s, "Ⅵ. 교사·학생 동시 폐루프를 위한 경량화 (재학습 없음)", "WAM 경량화",
+      ["지금 폐루프: 교사(v2 답 생성) 4,129 ms/호출(0.5 s 마다) · 학생 507 ms/틱 · CARLA·평가기 143 ms/틱 → 게임 1 s = 벽시계 21 s",
+       "최종 v4HS2 는 답 생성 없이 Qwen 18 층 문맥만 씀 → 문맥 엔진 + 학습 없는 토큰 축소(HiSC·SMVP·Geo3DPruner 방법) 시험"],
+      ["교사: 문맥 엔진과 토큰 축소", "학생: 틱 시간 분해와 전처리 경량화"])
+text(s, *BL, [
+    ("문맥 엔진 (rl/teacher_lite/context_engine.py)", "h"),
+    ("18 층까지만 계산(HF 와 cos 1.0) · 같은 크기 영상 묶음 flash 시각 인코더 · 직전 프레임 시각 특징 재사용", "c"),
+    ("448×896 × 6 장(3,909 토큰, 최종 교사 ≈ 3,999): HF 1,723 → 442 ms (시각 285 + 18 층 157)", "c"),
+    ("학습 없는 토큰 축소 (18 층 입력, 출력은 원래 길이로 복원)", "h"),
+] + [(f"{nm}: 18 층 {_RB[c]['ms']:.0f} ms (축소 없음 {_RB['full']['ms']:.0f}), 텍스트 cos {_RB[c]['cos_txt']:.3f} · 영상 cos {_RB[c]['cos_img']:.3f}", "c")
+     for nm, c in (("HiSC 형 계층 병합 25 %", "m0.25"), ("HiSC 형 병합 50 %", "m0.5"), ("SMVP 형 시간 중복 제거(τ 0.9)", "t0.9"), ("Geo3D 형 하늘 우선 + 병합 50 %", "m0.5,b0.3")) if c in _RB] + [
+    ("판단: 기준 잡음(같은 수식 다른 커널) 영상 cos 0.972 → 25 % 병합만 경계선(−40 ms). 시각 인코더 안 병합(ToMe)은 빨라지지 않고 영상 cos 0.64–0.93 → 버림. 최종 학생으로 재확인 필요", "b")], size=10.5)
+rows = [["단계 (ms, 중앙값)", "원래", "기록 끔", "+ 전처리 경량화"]] + \
+       [[nm, _pm(P0, k), _pm(P1, k), _pm(P2, k)] for nm, k in (("JPEG 왕복·경로", "jpeg"), ("전처리", "pipe"), ("학생 순전파", "model"), ("metric_info.json 다시 쓰기", "json"), ("시각화 저장 (2 틱마다)", "vis"), ("합계 (교사 호출 틱 제외)", "base"))]
+table(s, rows, BR[0], BR[1], BR[2], colw=[2.4, 1.2, 1.2, 1.4], size=10.5, rowh=0.3, hl_col=None)
+text(s, BR[0], BR[1] + 2.3, BR[2], 1.7, [
+    ("• 기록(시각화·json)은 14 ms 뿐, 병목은 CPU 전처리: JPEG 왕복 6 장 스레드 병렬(비트 동일) + 크기 조정·정규화 GPU(화소 차 평균 0.06, 최대 2/255) → 학생 틱 496 → 206 ms", "c"),
+    ("• 같은 설정(병합 + 출발 보조) 6 경로 DS 86.7 → 86.7 (경로별 결과 동일), 벽시계/게임 시간 21 → 15 배. 남은 병목 = 교사 v2 답 생성 4.2 s/호출", "c"),
+    ("• 예상: 문맥 교사(442 ms/0.5 s) + 학생 206 ms + CARLA 107 ms/틱 → 게임 1 s = 벽시계 약 7 s. v4HS2(12-09/10)가 오면 실측", "c"),
+    ("• 교사 정밀도는 bf16 기준 측정. 서버 fp32 규칙을 따르면 약 2 배 이상 느려짐 → 결정 필요", "c")], size=10.5)
+s.notes_slide.notes_text_frame.text = "교사와 학생을 함께 폐루프에 넣기 위해 재학습 없이 줄일 수 있는 것을 정리했습니다. 교사는 답 생성을 없애고 18 층 문맥만 계산해 1회 호출이 4.1 초에서 0.44 초가 되었고, 논문의 토큰 축소 방법은 25 % 병합만 정밀도를 지키며 40 ms 정도 줄였습니다. 학생은 시간이 기록이 아니라 CPU 전처리에 있어, JPEG 병렬과 GPU 전처리로 틱당 496 ms 에서 206 ms 로 줄였고 주행 결과는 그대로였습니다."
 
 # ================================================================== 19–20 Q&A, 감사: 양식 그대로
 # ================================================================== 영상 슬라이드 (A 형)
@@ -670,7 +704,7 @@ table(s, [["구분", "시나리오", "환경", "상태 / 핵심 결과"],
           ["③ SV 문제 4", "GT/Ignore/BG 규칙: 주차장 밀집 차량 · 기둥 · 킥보드 탑승자", "CARLA 캠퍼스 평지·주차장", "완료: 유해 불일치 9.7 → 0.2 %"],
           ["④ 주차", "Autoware freespace 주차 (지하 B1 칸)", "CARLA 지하주차장", "튜닝 7회, 최종 도착 오차 0.50 m · 8°"],
           ["⑤ 물체 밀집", "주차 행렬·보행자 무리·인도 행인·대향 승합/트럭/버스·작업자·드럼 (dense)", "2D 학습 + CARLA v2", f"완료: CARLA dense {CT['test']['pid']['carla_dense']['sr'] * 100:.0f} → {CT['test']['dense_ft2_s0']['carla_dense']['sr'] * 100:.0f} % (Ⅴ장)"],
-          ["⑥ WAM 제어", "졸업 논문 WAM 궤적 추종: B2D PID · 계층 제어 · 잔차 PPO", "CARLA Town03–10 (B2D)", f"완료: 추종 216 회 · 폐루프 6 경로 DS {CT['wam']['b2d_pid_ctrl6']['ds']:.0f} / {CT['wam']['cascade_ctrl6']['ds']:.0f} / {CT['wam']['cascade_res_ctrl6']['ds']:.0f} · 안전 병합 진행 중 (Ⅵ장)"],
+          ["⑥ WAM 제어", "졸업 논문 WAM 궤적 추종: B2D PID · 계층 제어 · 잔차 PPO", "CARLA Town03–10 (B2D)", f"완료: 추종 216 회 · 폐루프 6 경로 DS {CT['wam']['b2d_pid_ctrl6']['ds']:.0f} / {CT['wam']['cascade_ctrl6']['ds']:.0f} / {CT['wam']['cascade_res_ctrl6']['ds']:.0f} · 안전 병합 + 출발 보조 {CT['wam']['cascade_safel_ctrl6']['ds']:.0f} (Ⅵ장)"],
           ["psim", "장애물 차량 · 학생 보행자 · 싱크홀 · 주차장 통로", "Autoware psim", "미실행 (지도 완성 후 순서)"]],
       A[0], A[1], A[2], colw=[1.2, 4.6, 1.8, 3.4], size=10, rowh=0.38)
 s.notes_slide.notes_text_frame.text = "지금까지 논의한 시나리오 전체와 상태입니다. 강화학습 8종 외에 StradVision 4 문제와 주차도 같은 캠퍼스 지도에서 수행했습니다."
@@ -784,4 +818,5 @@ text(s, BR[0], BR[1] + 2.75, BR[2], 1.3, [("구조", "h"), ("인지(HiP-AD + LiD
       ("자전거 발동 기준 수정: 자전거가 실제로 ego 차로를 가로지르는 점(기존보다 5.7 m 앞) 기준으로 바로잡음 → 가림 자전거 70 → 97 %. 2D '최종' 열도 수정 기준", "c")], size=10.5)
 s.notes_slide.notes_text_frame.text = "성공률이 낮았던 원인을 분해하고, 학습 환경과 구조를 바꿔 개선한 결과입니다."
 
+cp_ = prs.core_properties; cp_.author = ""; cp_.last_modified_by = ""; cp_.title = "Kookmin campus HD map and residual RL / WAM control"
 out = os.path.join(R, "ppt_build/static.pptx" if STATIC else "kookmin_hdmap_rl_presentation.pptx"); prs.save(out); print("saved", out, len(prs.slides), "slides")

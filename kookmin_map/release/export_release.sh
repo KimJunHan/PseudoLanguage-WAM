@@ -66,7 +66,7 @@ cp report/kookmin_hdmap_rl_presentation.pdf "$H/paper/"
 # 시험 보고서 결과(2D·CARLA, 정책별) + 궤적 추종 벤치마크 + WAM B2D 폐루프(평가기 checkpoint · 틱별 제어 기록, 영상·이미지 제외)
 mkdir -p "$H/experiments/test_report"; cp -r report/test_report/results "$H/experiments/test_report/"
 mkdir -p "$H/experiments/pid_track"; for d in rl/pid_track/results/cmp_*; do [[ -f $d/episodes.json ]] && mkdir -p "$H/experiments/pid_track/$(basename $d)" && cp $d/*.json "$H/experiments/pid_track/$(basename $d)/"; done
-for d in rl/wam_cl/runs/*/; do n=$(basename $d); mkdir -p "$H/experiments/wam_cl/$n"
+for d in rl/wam_cl/runs/*/; do n=$(basename $d); case $n in _*) continue;; esac; mkdir -p "$H/experiments/wam_cl/$n"
   cp $d/ckpt.json "$H/experiments/wam_cl/$n/" 2>/dev/null || true; cp $d/save/ctrl_*.npz "$H/experiments/wam_cl/$n/" 2>/dev/null || true; done
 cp "$SRC/release/hf_dataset_README.md" "$H/README.md"
 

@@ -1,0 +1,128 @@
+{
+ "geom": "v4h:6",
+ "gpu": "NVIDIA GeForce RTX 3080 Ti",
+ "summary": [
+  {
+   "ms": 159.5576,
+   "K": 3909.0,
+   "cfg": "full"
+  },
+  {
+   "ms": 147.5189,
+   "plan_ms": 2.1521,
+   "K": 3787.4,
+   "img_kept": 0.9604,
+   "cos_all": 0.9831,
+   "cos_all_min": 0.5382,
+   "cos_txt": 0.9975,
+   "cos_txt_min": 0.9003,
+   "cos_img": 0.9792,
+   "cos_last": 0.992,
+   "cfg": "t0.95"
+  },
+  {
+   "ms": 146.6057,
+   "plan_ms": 2.0687,
+   "K": 3741.2,
+   "img_kept": 0.9454,
+   "cos_all": 0.9799,
+   "cos_all_min": 0.528,
+   "cos_txt": 0.9973,
+   "cos_txt_min": 0.8999,
+   "cos_img": 0.9751,
+   "cos_last": 0.9915,
+   "cfg": "t0.9"
+  },
+  {
+   "ms": 123.1662,
+   "plan_ms": 7.3929,
+   "K": 3141.0,
+   "img_kept": 0.75,
+   "cos_all": 0.9716,
+   "cos_all_min": 0.3836,
+   "cos_txt": 0.9988,
+   "cos_txt_min": 0.987,
+   "cos_img": 0.9642,
+   "cos_last": 0.9989,
+   "cfg": "m0.25"
+  },
+  {
+   "ms": 121.0705,
+   "plan_ms": 15.538,
+   "K": 2373.0,
+   "img_kept": 0.5,
+   "cos_all": 0.9242,
+   "cos_all_min": 0.3706,
+   "cos_txt": 0.9947,
+   "cos_txt_min": 0.9541,
+   "cos_img": 0.905,
+   "cos_last": 0.995,
+   "cfg": "m0.5"
+  },
+  {
+   "ms": 77.1193,
+   "plan_ms": 21.4264,
+   "K": 1605.0,
+   "img_kept": 0.25,
+   "cos_all": 0.839,
+   "cos_all_min": 0.2684,
+   "cos_txt": 0.9829,
+   "cos_txt_min": 0.8651,
+   "cos_img": 0.7998,
+   "cos_last": 0.9837,
+   "cfg": "m0.75"
+  },
+  {
+   "ms": 105.1118,
+   "plan_ms": 14.5466,
+   "K": 2373.0,
+   "img_kept": 0.5,
+   "cos_all": 0.9102,
+   "cos_all_min": 0.1987,
+   "cos_txt": 0.9942,
+   "cos_txt_min": 0.9405,
+   "cos_img": 0.8874,
+   "cos_last": 0.9917,
+   "cfg": "m0.5,b0.3"
+  },
+  {
+   "ms": 100.66,
+   "plan_ms": 14.5638,
+   "K": 2289.8,
+   "img_kept": 0.4729,
+   "cos_all": 0.9124,
+   "cos_all_min": 0.35,
+   "cos_txt": 0.9926,
+   "cos_txt_min": 0.8737,
+   "cos_img": 0.8906,
+   "cos_last": 0.9882,
+   "cfg": "t0.9,m0.5"
+  },
+  {
+   "ms": 100.5327,
+   "plan_ms": 15.3369,
+   "K": 2289.8,
+   "img_kept": 0.4729,
+   "cos_all": 0.8983,
+   "cos_all_min": 0.1849,
+   "cos_txt": 0.991,
+   "cos_txt_min": 0.8746,
+   "cos_img": 0.8731,
+   "cos_last": 0.9832,
+   "cfg": "t0.9,m0.5,b0.3"
+  },
+  {
+   "ms": 91.3428,
+   "plan_ms": 31.542,
+   "K": 1564.0,
+   "img_kept": 0.2367,
+   "cos_all": 0.8237,
+   "cos_all_min": 0.1416,
+   "cos_txt": 0.9806,
+   "cos_txt_min": 0.8129,
+   "cos_img": 0.781,
+   "cos_last": 0.9707,
+   "cfg": "t0.9,m0.75,b0.3"
+  }
+ ]
+}
