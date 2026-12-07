@@ -1,0 +1,12 @@
+{
+ "policy": "ppo+dr+ft+occl+perc+post+rlag+road_s0",
+ "tag": "final_s0",
+ "date": "2026-12-02 22:57",
+ "md5": "29345f980bda",
+ "n": 50,
+ "sets": "base,dense",
+ "carla": 1,
+ "eps": 5,
+ "sites": 3,
+ "world": "Kookmin_carla_3d_v2"
+}

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Problem 2 — 라벨 없는 객체의 카메라 전용 3D 검출</title>
+<!-- 초안(draft). 제출 전 본인 문장으로 재작성 권장: 과제 안내상 AI 답변 유사도 검사 + 면접에서 이해도 확인 -->
+<style>
+  @page { size: A4; margin: 14mm 15mm 14mm 15mm; }
+  :root { --ink:#111; --ink2:#4a4945; --rule:#d9d8d3; --accent:#2a78d6; --warm:#a8461f; --soft:#f6f5f2; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Noto Sans CJK KR","Noto Sans KR","Malgun Gothic",sans-serif; color: var(--ink);
+         font-size: 9.3pt; line-height: 1.5; margin: 0 auto; max-width: 180mm; padding: 0 4mm; background:#fff; }
+  h1 { font-size: 14pt; margin: 0 0 1mm; letter-spacing: -0.2px; }
+  .sub { color: var(--ink2); font-size: 8.6pt; margin-bottom: 3mm; }
+  h2 { font-size: 11pt; margin: 4mm 0 1.5mm; padding-bottom: 0.8mm; border-bottom: 1.2px solid var(--ink); }
+  h3 { font-size: 9.6pt; margin: 2.5mm 0 1mm; break-after: avoid; }
+  h2 { break-after: avoid; }
+  table { break-inside: avoid; }
+  p { margin: 0 0 1.6mm; }
+  ul, ol { margin: 0 0 1.6mm; padding-left: 5mm; }
+  li { margin-bottom: 0.6mm; }
+  .box { background: var(--soft); border-left: 3px solid var(--accent); padding: 1.8mm 3mm; margin: 1.5mm 0 2.5mm; }
+  .box.warm { border-left-color: var(--warm); }
+  table { width: 100%; border-collapse: collapse; font-size: 8.3pt; margin: 1mm 0 2.5mm; }
+  th, td { border-bottom: 0.6px solid var(--rule); padding: 1mm 1.5mm; text-align: left; vertical-align: top; }
+  th { border-bottom: 1px solid var(--ink2); font-weight: 600; background: #fafaf8; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  figure { margin: 1.5mm 0 2.5mm; break-inside: avoid; }
+  figure img { width: 100%; display: block; }
+  figcaption { font-size: 8pt; color: var(--ink2); margin-top: 0.8mm; }
+  .eq { font-family: "DejaVu Serif", serif; white-space: nowrap; }
+  .refs li { font-size: 8pt; margin-bottom: 0.9mm; }
+  .refs .diff { color: var(--ink2); }
+  .pb { break-before: page; }
+  .tag { display:inline-block; font-size:7.5pt; padding:0 1.4mm; border:1px solid var(--rule); border-radius:2px; color:var(--ink2); }
+  @media screen { body { padding: 10mm 6mm; } }
+</style>
+</head>
+<body>
+
+<h1>Problem 2. 라벨이 없는 객체(코끼리·농기계)를 카메라만으로 3D 검출하기</h1>
+<div class="sub">원인 분석 · 실험 설계 · 예상 결과 · 참고문헌 &nbsp;|&nbsp; 근거 실험: HiP-AD (Bench2Drive ckpt) + CARLA 0.9.15, 미학습 객체 대용물 7종 × 8개 거리 × 2개 방향, 프레임 384장</div>
+
+<div class="box">
+<b>전제 가정</b>
+<ol style="margin:0.5mm 0 0">
+  <li>수집 차량에는 양산 차량과 같은 카메라 rig, 시간 동기·calibration 된 LiDAR, ego pose(GNSS/IMU)가 있다. 양산 차량에는 카메라만 있다. 오프라인 처리 시간과 비용은 제약하지 않는다.</li>
+  <li><b>"80% 성능"의 정의.</b> 속성별 점수를 <span class="eq">s = 1 − min(1, e / e<sub>max</sub>)</span>로 두고, <span class="eq">s<sub>신규</sub> / s<sub>기존</sub> ≥ 0.8</span>을 요구한다. 오차 e와 상한 e<sub>max</sub>는 다음과 같다.
+    <ul style="margin:0.3mm 0 0">
+      <li>거리: |ΔZ|/Z, 상한 0.25</li>
+      <li>크기: l·w·h 평균 상대오차, 상한 0.5</li>
+      <li>방향: yaw 오차, 상한 90°. 앞뒤 구분이 어려운 객체는 mod 180°로 잰다.</li>
+    </ul>
+    검출이 되어야 속성 오차도 잴 수 있으므로, recall도 기존 클래스의 0.8배 이상이어야 한다는 조건을 함께 둔다.</li>
+  <li>기존 클래스의 기준값은 잘 라벨된 "승용차"이다. 근거 실험에서 정면 방향 기준으로 다음과 같이 측정했다.
+    <ul style="margin:0.3mm 0 0">
+      <li>recall 0.88</li>
+      <li>|ΔZ|/Z 6.1%, 크기 오차 6%, yaw 오차 0.3°</li>
+    </ul>
+    이로부터 신규 객체의 목표는 <b>|ΔZ|/Z ≤ 9.9%, 크기 오차 ≤ 15%, yaw ≤ 18°, recall ≥ 0.70</b>이 된다.</li>
+  <li>CARLA에는 코끼리와 농기계가 없다. 그래서 학습 클래스(car, van, truck, bicycle, 표지류, pedestrian 등 9종)에 속하지 않는 정적 prop 7종을 대용물로 썼다: 건초더미, 컨테이너, 개집, 자판기, 키오스크, 푸드카트, 버스정류장.</li>
+</ol>
+</div>
+
+<h2>1. 원인 분석 (Root Cause Analysis)</h2>
+
+<h3>1.1 문제를 세 개의 결손으로 분해</h3>
+<p>"라벨 없는 객체를 3D로 검출한다"는 요구는 서로 다른 세 결손이 겹쳐 있다. 각 결손은 원인과 처방이 다르다.</p>
+<ul>
+  <li><b>(A) 발견 결손</b>: 닫힌 클래스 집합으로 학습된 검출기는 처음 보는 객체를 배경으로 처리하거나, 가장 비슷한 기존 클래스로 억지로 분류한다.</li>
+  <li><b>(B) 기하 결손</b>: 단안 거리와 크기 추정은 클래스별 크기 분포를 암묵적인 prior로 쓴다(Z ≈ f·H/h). 클래스를 모르면 이 prior가 틀린다.</li>
+  <li><b>(C) 감독 결손</b>: 학습할 3D 라벨이 없다. 수집 차량의 LiDAR로 자동 라벨을 만들 수는 있지만, 단일 sweep LiDAR는 물체의 일부만 보기 때문에 라벨 자체에 편향이 생긴다.</li>
+</ul>
+
+<h3>1.2 근거 실험 ①: 카메라 전용 모델과 거리 단서 (Fig. 1)</h3>
+<figure>
+<img src="fig/p2_fig1_camera.svg" alt="unseen recall and distance cue error">
+<figcaption>Fig. 1. (a) HiP-AD recall(정면 방향, 8–40 m). car*은 학습 클래스이다. (b) 전방 카메라 instance mask를 쓴 두 거리 단서의 오차.
+<span class="eq">Z = f·1.5 m / h<sub>px</sub></span>(크기 prior)와 mask 하단 접지점–도로평면 교차(클래스 무관)를 비교했다. 기준은 객체 전면까지의 GT 거리이다.</figcaption>
+</figure>
+<ul>
+  <li><b>(A) 확인</b>: 미학습 7종의 recall@0.3은 <b>모두 0</b>이다. 같은 모델의 승용차 recall은 0.88이다.
+    <ul style="margin:0.3mm 0 0">
+      <li>임계를 0.1로 낮추면 컨테이너(0.33)와 푸드카트(0.31)만 잡힌다. 이때 거의 전부 <b>"car"로 분류</b>되었고, 박스 크기 오차는 82%였다.</li>
+      <li>검출기는 이 물체들을 "모르는 물체"가 아니라 <i>틀린 크기의 차량</i>으로 본다.</li>
+      <li>승용차조차 차선 대비 60° 회전시키면 recall이 0.12로 떨어진다. 라벨 분포 밖의 <b>자세</b>도 같은 결손을 일으킨다.</li>
+    </ul></li>
+  <li><b>(B) 확인</b>: 승용차 높이를 가정한 크기 prior로 거리를 구하면 미학습 객체의 오차가 <b>12–55%</b>이다. 반면 클래스와 무관한 접지점 기하는 <b>1.0–3.9%</b>이고, 최악인 푸드카트도 8%이다. 신규 클래스의 거리는 크기 prior가 아니라 <b>클래스 무관 기하</b>(접지점, LiDAR로 감독한 dense depth)에서 나와야 한다.</li>
+</ul>
+
+<h3>1.3 근거 실험 ②: LiDAR 자동 라벨의 한계 (Fig. 2)</h3>
+<figure>
+<img src="fig/p2_fig2_lidar.svg" alt="lidar auto-label quality vs distance">
+<figcaption>Fig. 2. B2D 위치(1.84 m)의 64채널 semantic LiDAR, 한 sweep 기준. 물체 점은 object index로 골랐으므로 분할 오류는 제외된다. 박스는 minAreaRect와 높이로 맞췄다.</figcaption>
+</figure>
+<table>
+<tr><th>미학습 7종 (단일 sweep, 분할 정답)</th><th class="n">8–16 m</th><th class="n">20–30 m</th><th class="n">35–40 m</th></tr>
+<tr><td>물체 점 수 (중앙값)</td><td class="n">281</td><td class="n">49</td><td class="n">28</td></tr>
+<tr><td>BEV 중심 오차</td><td class="n">0.29 m</td><td class="n">0.37 m</td><td class="n">0.38 m</td></tr>
+<tr><td>크기 오차 (l·w·h 평균)</td><td class="n">10%</td><td class="n">19%</td><td class="n">29%</td></tr>
+<tr><td>yaw 오차 &lt; 15° 비율</td><td class="n">76%</td><td class="n">69%</td><td class="n">48%</td></tr>
+</table>
+<ul>
+  <li><b>(C) 확인</b>: LiDAR 라벨은 중심 위치는 정확하다(0.3–0.4 m). 하지만 <b>보이는 면만 관측되는 문제</b> 때문에 크기와 방향이 거리에 따라 빠르게 나빠진다.
+    <ul style="margin:0.3mm 0 0">
+      <li>승용차는 후면만 보이는 경우가 많아 중심이 0.7–1.1 m 앞으로 당겨진다.</li>
+      <li>긴 물체는 yaw가 90° 뒤집히는 경우가 반 가까이 된다(후면 폭을 길이로 착각).</li>
+    </ul>
+    단일 sweep 라벨을 그대로 쓰면 크기 목표(≤15%)를 20 m 너머에서 넘긴다.</li>
+  <li><b>분할도 병목이다.</b> 지면 높이 임계와 격자 연결요소로 만든 클래스 무관 군집은 <b>24%의 프레임</b>에서 물체를 노면 경사나 주변 구조물과 합쳐 버렸다. 라벨이 없으니 학습된 분할기를 쓸 수 없다. 따라서 2D 개방어휘 마스크를 LiDAR에 투영하는 방식이 필요하다.</li>
+</ul>
+
+<div class="box warm">
+<b>실무에서 겪은 문제 (본 실험 중 발생)</b>
+<ul style="margin:0.5mm 0 0">
+  <li><b>라벨 규약 불일치</b>: 학습 코드의 <code>remap_box</code>는 박스를 [w,l,h, −θ−π/2]에서 [l,w,h, θ]로 바꾼다. 이를 놓쳐 자체 변환 코드에서 길이·폭과 yaw가 90° 어긋났다. 위치와 footprint가 맞아 보여 눈으로는 발견되지 않았고, 미학습 객체 실험의 yaw 오차가 정확히 90°/30°로 나와서 드러났다. 자동 라벨과 기존 라벨을 섞을 때는 <b>규약 회귀 테스트</b>가 필수이다.</li>
+  <li><b>ID 체계 불일치</b>: semantic LiDAR의 object index가 액터 ID와 다르게 매겨진 프레임이 24% 있었다. 센서와 라벨 도구 사이의 ID 매핑 검증도 자동 라벨 파이프라인의 일부여야 한다.</li>
+</ul>
+</div>
+
+<h2 class="pb">2. 실험 설계 (Design of Experiments)</h2>
+
+<h3>2.1 제안 파이프라인: 결손별 처방</h3>
+<table>
+<tr><th style="width:15%">단계</th><th>내용</th><th style="width:22%">해결하는 결손 / 근거</th></tr>
+<tr><td>P1 후보 발굴</td><td>수집 영상에 개방어휘 2D 검출과 분할(텍스트 "elephant", "tractor, farm machinery")을 돌린다. 여기에 LiDAR의 "기존 클래스로 설명되지 않는 지면 위 군집"을 합쳐 후보 프레임을 고른다. 두 신호가 일치하면 자동 채택하고, 하나만 나오면 사람 검수로 보낸다.</td><td>(A) 발견. 카메라 모델의 recall이 0이라 모델 자신으로는 데이터를 캘 수 없다.</td></tr>
+<tr><td>P2 4D 자동 라벨</td><td>2D 마스크를 LiDAR 점에 투영해 분할한다(군집 병합 24% 해소). ego pose로 <b>여러 프레임 점을 객체 좌표계에 누적</b>한다. 정적 객체는 world 좌표로 쌓고, 이동 객체(코끼리)는 추적과 ICP로 정렬한다. 박스는 누적 점으로 amodal하게 맞춘다. 방향은 L-shape 적합과 이동 방향으로 정하고, 앞뒤가 모호하면 mod 180°로 둔다.</td><td>(C) 감독. 보이는 면만 관측되는 문제(크기 29%, yaw 48%)를 시점 누적으로 해소한다.</td></tr>
+<tr><td>P3 품질 게이트</td><td>라벨마다 누적 점 수, 관측 시야각 범위, 프레임 간 박스 일관성으로 신뢰도를 매긴다. 낮으면 학습에서 제외하거나 Ignore로 둔다. 무작위 5%는 사람이 감수한다.</td><td>(C) 잘못된 라벨이 학습으로 전파되는 것을 차단</td></tr>
+<tr><td>P4 카메라 모델 학습</td><td>① 신규 클래스 head를 추가하고, 클래스 무관 "generic obstacle" head를 병행한다. ② <b>LiDAR로 감독하는 dense depth 보조 손실</b>로 거리를 클래스 무관 기하에 묶는다. ③ 크기는 클래스 prior 없이 직접 회귀한다. ④ 3D copy-paste로 신규 객체를 다른 장면·거리·자세에 삽입한다(60° 회전 시 recall 0.12 문제).</td><td>(B) 기하: prior 오차 12–55%가 접지점 기하에서는 1–4%. (A) 자세 다양성.</td></tr>
+<tr><td>P5 반복</td><td>양산 shadow 모드에서 generic obstacle head가 반응하고 클래스 head는 반응하지 않는 사례를 회수해 P2로 보낸다.</td><td>(A) long-tail 지속 수집</td></tr>
+</table>
+
+<h3>2.2 검증 실험</h3>
+<table>
+<tr><th style="width:6%">ID</th><th>독립 변수</th><th>측정</th><th style="width:27%">통과 기준</th></tr>
+<tr><td>E1</td><td>자동 라벨: 누적 프레임 수 {1, 5, 20, 전체} × 분할 방식 {군집, 2D 마스크 투영}</td><td>사람이 라벨한 신규 객체 검증셋(클래스당 200개)과 비교한 중심·크기·yaw 오차</td><td>중심 ≤ 0.2 m, 크기 ≤ 8%, yaw ≤ 10°인 라벨이 90% 이상</td></tr>
+<tr><td>E2</td><td>라벨 잡음 주입: 중심 σ, 크기 배율, yaw 반전 비율</td><td>P4 모델의 속성 점수가 떨어지는 지점</td><td>E1 품질 목표의 근거(허용 잡음)를 산출</td></tr>
+<tr><td>E3</td><td>거리 단서: 기본 / + dense depth 손실 / + 접지점 보조 head</td><td>신규·기존 클래스의 |ΔZ|/Z (거리 구간별)</td><td>s<sub>거리</sub> 비율 ≥ 0.8</td></tr>
+<tr><td>E4</td><td>데이터 양: 신규 클래스 인스턴스 수 {100, 500, 2k, 10k} × copy-paste 유무</td><td>recall과 3속성 점수의 학습 곡선</td><td>80%에 도달하는 데 필요한 수집량 추정</td></tr>
+<tr><td>E5</td><td>조건 분할: 거리(10 m 구간), 가림, 자세(차선 대비 yaw), 조도</td><td>조건별 비율</td><td>모든 구간에서 ≥ 0.8, 미달 구간은 P5로 보냄</td></tr>
+</table>
+<p>통제 조건은 같은 backbone, 같은 학습 스케줄, 기존 클래스 데이터 고정이다. 기존 클래스 성능 저하(망각)는 매 실험에서 함께 측정해 1%p 이내로 관리한다.</p>
+
+<h2>3. 예상 결과 (Expected Results)</h2>
+<table>
+<tr><th>지표 (8–40 m)</th><th class="n">기존: 승용차</th><th class="n">신규: 현재</th><th class="n">신규: P1–P4 적용 (예상)</th><th class="n">점수 비율</th></tr>
+<tr><td>recall@0.3</td><td class="n">0.88</td><td class="n">0.00</td><td class="n">0.72–0.80</td><td class="n">0.82–0.91</td></tr>
+<tr><td>|ΔZ|/Z</td><td class="n">6.1%</td><td class="n">— (미검출, prior 시 12–55%)</td><td class="n">7–9%</td><td class="n">0.85–0.95</td></tr>
+<tr><td>크기 오차</td><td class="n">6%</td><td class="n">82% (car로 오분류)</td><td class="n">10–14%</td><td class="n">0.82–0.91</td></tr>
+<tr><td>yaw 오차 (mod 180°)</td><td class="n">0.3°</td><td class="n">—</td><td class="n">8–15°</td><td class="n">0.83–0.91</td></tr>
+</table>
+<ul>
+  <li><b>거리가 가장 먼저 목표에 도달할 것</b>이다. 근거 실험에서 클래스 무관 접지점 기하가 이미 1–4%이므로, 클래스 prior에서 분리만 하면 된다.</li>
+  <li><b>방향이 가장 어려울 것</b>이다. 코끼리처럼 비강체이고 앞뒤가 모호한 객체는 정지 상태에서 heading을 정할 근거가 약하다. 이동 방향으로 라벨하고 mod 180°로 평가하는 것을 전제했다. 정지한 대형 농기계는 L-shape 근거가 강해 오히려 쉽다.</li>
+  <li><b>크기의 위험 요소</b>: 원거리 소형 객체(개집 크기)는 누적 후에도 점이 적다. 30 m 너머에서는 크기 비율이 0.8 아래로 떨어질 수 있다. 이 구간은 E4 학습 곡선으로 필요 데이터 양을 정하거나, 운용 범위(ODD)를 명시한다.</li>
+  <li><b>부작용</b>: generic obstacle head의 false positive(그림자, 노면 표식)가 늘 수 있다. P3 게이트와 E5 조건 분할로 관리한다. 기존 클래스 성능은 copy-paste 비율을 조절해 유지한다.</li>
+</ul>
+
+<h2>4. 참고 논문 (References)</h2>
+<ol class="refs">
+  <li>C. R. Qi et al., "Offboard 3D Object Detection from Point Cloud Sequences," CVPR 2021. <span class="diff">— 시퀀스 누적 자동 라벨. 본 리포트는 이를 <i>라벨이 없는 클래스</i>로 확장한다. 분할은 2D 개방어휘 마스크 투영으로 대체했고, 단일 sweep의 결손을 실측으로 정량화했다.</span></li>
+  <li>M. Najibi et al., "Motion Inspired Unsupervised Perception and Prediction in Autonomous Driving," ECCV 2022. <span class="diff">— 움직임으로 클래스 무관 객체를 발견. 본 리포트는 움직임을 heading 라벨 근거로 쓰고, 정지 객체는 L-shape로 보완한다.</span></li>
+  <li>M. Najibi et al., "Unsupervised 3D Perception with 2D Vision-Language Distillation for Autonomous Driving," ICCV 2023. <span class="diff">— 2D 비전-언어 모델을 3D로 증류. 본 리포트는 이를 학습 대상이 아닌 <i>후보 발굴과 분할 신호</i>로만 쓰고, 최종 모델은 카메라 전용이다.</span></li>
+  <li>A. Kirillov et al., "Segment Anything," ICCV 2023; S. Liu et al., "Grounding DINO," ECCV 2024. <span class="diff">— P1·P2의 2D 개방어휘 검출·분할 도구.</span></li>
+  <li>D. Park et al., "Is Pseudo-Lidar needed for Monocular 3D Object Detection? (DD3D)," ICCV 2021. <span class="diff">— LiDAR depth로 사전학습. 본 리포트는 이를 클래스 prior와의 <i>분리 수단</i>으로 쓰며, prior 오차 12–55%를 근거로 제시한다.</span></li>
+  <li>Y. Wang et al., "Pseudo-LiDAR from Visual Depth Estimation," CVPR 2019. <span class="diff">— depth 기반 3D 검출. 거리 단서 비교(E3)의 기준선.</span></li>
+  <li>G. Brazil et al., "Omni3D: A Large Benchmark and Model for 3D Object Detection in the Wild," CVPR 2023. <span class="diff">— 다양한 카테고리·카메라의 단안 3D. 본 리포트는 열린 집합 문제를 데이터 엔진(P1–P5)으로 다룬다.</span></li>
+  <li>G. Ghiasi et al., "Simple Copy-Paste is a Strong Data Augmentation Method for Instance Segmentation," CVPR 2021. <span class="diff">— P4 ④를 3D 장면 삽입으로 응용. 근거는 자세 변화에 따른 recall 붕괴(0.88→0.12)이다.</span></li>
+  <li>X. Zhang et al., "Efficient L-Shape Fitting for Vehicle Detection Using Laser Scanners," IEEE IV 2017. <span class="diff">— P2의 방향 적합.</span></li>
+  <li>H. Caesar et al., "nuScenes: A Multimodal Dataset for Autonomous Driving," CVPR 2020. <span class="diff">— TP 오차 지표의 형식. 본 리포트의 80% 기준은 이 형식을 클래스 간 비율로 재정의했다.</span></li>
+  <li>X. Jia et al., "Bench2Drive," NeurIPS 2024 D&amp;B; HiP-AD (Bench2Drive ckpt); A. Dosovitskiy et al., "CARLA," CoRL 2017. <span class="diff">— 근거 실험 환경.</span></li>
+</ol>
+
+</body>
+</html>

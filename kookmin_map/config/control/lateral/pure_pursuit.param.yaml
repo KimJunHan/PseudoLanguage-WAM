@@ -1,0 +1,18 @@
+# sv: CARLA Kookmin 검증용 pure pursuit. 기본값(ld_curvature_ratio 120, max 15 m)은 반경 12 m 곡선에서 전방주시거리가
+# 15 m 까지 늘어나 코너 안쪽을 0.9 m 파고들어 연석에 걸렸다(logs/drive7.csv). 전방주시를 속도 위주로 짧게 둔다.
+/**:
+  ros__parameters:
+    ld_velocity_ratio: 1.5
+    ld_lateral_error_ratio: 1.0
+    ld_curvature_ratio: 0.0
+    long_ld_lateral_error_threshold: 0.5
+    min_lookahead_distance: 3.0
+    max_lookahead_distance: 8.0
+    converged_steer_rad: 0.1
+    reverse_min_lookahead_distance: 7.0
+    prediction_ds: 0.3
+    prediction_distance_length: 21.0
+    resampling_ds: 0.1
+    curvature_calculation_distance: 4.0
+    enable_path_smoothing: false
+    path_filter_moving_ave_num: 25

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Problem 3 — 100만 시간 영상으로 차선 검출기 취약점 찾기</title>
+<!-- 초안(draft). 제출 전 본인 문장으로 재작성 권장: 과제 안내상 AI 답변 유사도 검사 + 면접에서 이해도 확인 -->
+<style>
+  @page { size: A4; margin: 14mm 15mm 14mm 15mm; }
+  :root { --ink:#111; --ink2:#4a4945; --rule:#d9d8d3; --accent:#2a78d6; --warm:#a8461f; --soft:#f6f5f2; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Noto Sans CJK KR","Noto Sans KR","Malgun Gothic",sans-serif; color: var(--ink);
+         font-size: 9.3pt; line-height: 1.5; margin: 0 auto; max-width: 180mm; padding: 0 4mm; background:#fff; }
+  h1 { font-size: 14pt; margin: 0 0 1mm; letter-spacing: -0.2px; }
+  .sub { color: var(--ink2); font-size: 8.6pt; margin-bottom: 3mm; }
+  h2 { font-size: 11pt; margin: 4mm 0 1.5mm; padding-bottom: 0.8mm; border-bottom: 1.2px solid var(--ink); break-after: avoid; }
+  h3 { font-size: 9.6pt; margin: 2.5mm 0 1mm; break-after: avoid; }
+  table { break-inside: avoid; }
+  p { margin: 0 0 1.6mm; }
+  ul, ol { margin: 0 0 1.6mm; padding-left: 5mm; }
+  li { margin-bottom: 0.6mm; }
+  .box { background: var(--soft); border-left: 3px solid var(--accent); padding: 1.8mm 3mm; margin: 1.5mm 0 2.5mm; }
+  .box.warm { border-left-color: var(--warm); }
+  table { width: 100%; border-collapse: collapse; font-size: 8.3pt; margin: 1mm 0 2.5mm; }
+  th, td { border-bottom: 0.6px solid var(--rule); padding: 1mm 1.5mm; text-align: left; vertical-align: top; }
+  th { border-bottom: 1px solid var(--ink2); font-weight: 600; background: #fafaf8; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  figure { margin: 1.5mm 0 2.5mm; break-inside: avoid; }
+  figure img { width: 100%; display: block; }
+  figcaption { font-size: 8pt; color: var(--ink2); margin-top: 0.8mm; }
+  .refs li { font-size: 8pt; margin-bottom: 0.9mm; }
+  .refs .diff { color: var(--ink2); }
+  code { font-size: 8pt; }
+  @media screen { body { padding: 10mm 6mm; } }
+</style>
+</head>
+<body>
+
+<h1>Problem 3. 100만 시간 주행 영상으로 차선 검출기의 취약점을 찾고 반복 개선하기</h1>
+<div class="sub">원인 분석 · 실험 설계 · 예상 결과 · 참고문헌 &nbsp;|&nbsp; 근거 실험: 이미 학습된 차선 검출기 = HiP-AD map head(차선 경계·중심선 벡터, Bench2Drive ckpt). CARLA 0.9.15 주행 로그 4,319프레임(2개 도시, 6개 날씨, 72개 구간). GT(CARLA 지도)는 평가에만 쓰고 채굴 신호 계산에는 쓰지 않음</div>
+
+<div class="box">
+<b>전제 가정</b>
+<ol style="margin:0.5mm 0 0">
+  <li>영상에는 시간 동기된 차량 로그가 붙어 있다: 속도·조향·방향지시등·와이퍼·전조등(CAN), GNSS/IMU. 일부 지역은 HD map이 있다. 기존 학습셋 D<sub>0</sub>과 무작위 평가셋 V<sub>0</sub>이 있다.</li>
+  <li>라벨링 예산은 회차당 2만 프레임으로 가정한다(전체의 10<sup>−5</sup> 수준). 100만 시간은 30 fps 기준 약 1.1×10<sup>11</sup>프레임이다. 1 fps로 줄여도 3.6×10<sup>9</sup>프레임이므로, 전수 추론은 경량 모델 1 fps까지만 가능하다고 본다(대략 수백–천 GPU·시간).</li>
+  <li>차선 검출기는 차선별 polyline과 점수를 낸다. 근거 실험에서는 HiP-AD map head를 이 역할로 쓴다. 프레임 오류는 e = 1 − (중심선 F1 + 경계선 F1)/2이고, F1은 1 m 매칭 기준이다. "어려운 프레임"은 e 상위 10%(F1 ≤ 0.67)이다.</li>
+</ol>
+</div>
+
+<h2>1. 원인 분석 (Root Cause Analysis)</h2>
+<p>질문은 "약점을 어떻게 찾고 반영하는가"이다. 따라서 여기서 원인은 <b>약점이 지금의 데이터·평가 체계에서 보이지 않는 이유</b>이다. 네 가지로 나눴다.</p>
+
+<h3>1.1 취약점은 조건 하나가 아니라 "장소 × 조건" 조합에 있다 (Fig. 1)</h3>
+<figure>
+<img src="fig/p3_fig1_slices.svg" alt="location x weather F1 heatmap and error concentration">
+<figcaption>Fig. 1. (a) 같은 6개 출발 위치를 6개 날씨로 각각 주행한 요인 설계(2,160프레임)의 구간 평균 F1. (b) 전체 4,319프레임을 오류 순으로 정렬했을 때의 누적 오류 비율.</figcaption>
+</figure>
+<ul>
+  <li><b>메타데이터 한 축으로는 설명되지 않는다.</b> 오류 분산을 나누면 위치 27%, 날씨 12%, <b>위치×날씨 상호작용 48%</b>, 같은 구간 안의 시간 변동 13%이다.
+    <ul style="margin:0.3mm 0 0">
+      <li>안개는 대부분의 위치에서 무해하다(F1 0.85–0.94). 하지만 한 위치(T10HD-0)에서는 <b>F1 0.08로 붕괴</b>한다.</li>
+      <li>날씨 평균만 보면 안개가 0.71로 "조금 나쁜 조건"으로 보이고, 붕괴 사례는 평균 속에 묻힌다.</li>
+    </ul></li>
+  <li><b>오류는 소수 프레임에 몰려 있다.</b> 최악 10% 프레임이 전체 오류의 33%, 20%가 51%를 차지한다. 무작위 샘플링은 예산의 90%를 이미 잘 되는 프레임에 쓴다.</li>
+</ul>
+
+<h3>1.2 실패는 "사건" 단위이고, 프레임들은 서로 중복된다</h3>
+<p>같은 구간 안에서 인접 프레임(0.1 s 간격) 오류의 자기상관은 <b>0.85</b>이다. 실패 프레임 432개는 서로 다른 <b>40개 사건</b>(연속 구간)에 묶여 있다. 실패 확률이 높은 순으로만 고르면 같은 사건의 거의 같은 프레임을 반복해서 사게 된다. 실제 라벨 가치는 프레임 수가 아니라 <b>사건 커버리지</b>에 비례한다.</p>
+
+<h3>1.3 라벨 없는 실패 신호마다 사각지대가 있다 (Fig. 2)</h3>
+<table>
+<tr><th style="width:21%">신호 (라벨 불필요)</th><th class="n" style="width:12%">오류와 순위상관</th><th>사각지대 / 관찰</th></tr>
+<tr><td>낮은 점수 (1 − 평균 점수)</td><td class="n">ρ = 0.47</td><td>"자신 있게 틀림"을 못 잡는다(예: 타르 이음새·옛 차선 흔적을 확신하는 경우). 상위 2%는 정밀도 100%지만 모두 소수 사건에 몰린다.</td></tr>
+<tr><td>시간 불일치 (직전 예측을 ego-motion 보정한 뒤 chamfer)</td><td class="n">ρ = 0.53</td><td>가장 강한 단일 신호이다. 예산 5%에서 정밀도 0.93(무작위의 9배). 단, <b>일관되게 틀리는</b> 정적 오인에는 반응하지 않는다.</td></tr>
+<tr><td>사후 경로 (이후 3 s 실제 주행 경로 ↔ 예측 자기 차선 중심)</td><td class="n">ρ = 0.35</td><td>오프라인 로그에서만 가능하다. 자신 있게 틀린 자기 차선을 잡는 유일한 신호이다. 하지만 정지·차선 변경 구간에서는 신호가 없고(27% 프레임), 옆 차선 오류는 보지 못한다.</td></tr>
+<tr><td>날씨·교차로 메타데이터 층화</td><td class="n">—</td><td>무작위보다도 나쁘다(사건 커버리지 2%: 13% vs 17%). 실패가 상호작용 셀에 있어서 균등 층화는 쉬운 셀에 예산을 나눠 준다.</td></tr>
+</table>
+
+<h3>1.4 평균 지표와 프레임 단위 분할이 약점을 가린다</h3>
+<ul>
+  <li>V<sub>0</sub>처럼 무작위로 뽑은 평가셋에서는 조합 셀의 붕괴(0.08)가 평균에 거의 반영되지 않는다. 그래서 개선과 퇴행이 모두 보이지 않는다.</li>
+  <li>자기상관이 0.85이므로, 같은 주행에서 학습셋과 평가셋을 프레임 단위로 나누면 사실상 같은 장면을 외워서 맞히게 된다(누수). 분할은 <b>주행·장소 단위</b>여야 한다.</li>
+</ul>
+
+<figure>
+<img src="fig/p3_fig2_mining.svg" alt="mining strategies">
+<figcaption>Fig. 2. 같은 풀(4,319프레임)에서 예산별 채굴 전략 비교. (a) 고른 프레임 중 어려운 프레임 비율. (b) 서로 다른 실패 사건 40개 중 하나 이상 포함된 비율. combo는 세 신호의 백분위 평균에 같은 구간 ±1 s 시간 NMS를 적용했다. random·metadata는 50회 평균.</figcaption>
+</figure>
+
+<div class="box warm">
+<b>실무에서 겪은 문제 (본 실험 중 발생)</b>
+<ul style="margin:0.5mm 0 0">
+  <li><b>교란 변수가 잘못된 결론을 만든다.</b> 첫 로그는 날씨마다 다른 출발 위치를 썼다. 그 결과 "맑은 낮(F1 0.81)이 야간(0.89)보다 나쁘다"는 결론이 나왔다. 위치를 고정한 요인 설계로 다시 돌리자, 실제로는 위치 효과였고 진짜 약점은 특정 위치×안개 조합이었다. 실차 데이터에서도 "비 오는 날 성능 저하"는 비가 자주 오는 지역·도로 유형과 섞여 있다. <b>slice 분석에는 위치·경로 통제가 필수</b>이다.</li>
+  <li><b>육안 보고를 가설 검정으로 바꾼다.</b> 연동 중 "예측 벡터맵이 도로와 안 맞는다"는 보고가 있었다. 이를 좌표 가설(그대로 / x 반전 / xy 교환 / 무작위)별 지도 GT 거리로 바꿔 검정했다. 결과는 그대로 0.34–0.57 m, 무작위 4.5 m로 좌표는 정상이었다. 오차는 곡선·교차로에 1–3 m로 몰려 있었다. 1.1의 "장소에 묶인 취약점"을 소규모로 겪은 사례이다.</li>
+</ul>
+</div>
+
+<h2>2. 실험 설계 (Design of Experiments)</h2>
+
+<h3>2.1 제안 데이터 엔진 (원인 → 처방)</h3>
+<table>
+<tr><th style="width:13%">단계</th><th>내용</th><th style="width:22%">해결하는 원인</th></tr>
+<tr><td>S0 색인</td><td>100만 시간 전체를 비용 없이 색인한다: 지도(도로 유형, 곡률, 교차로, 분기·합류, 공사 구간), 시각·태양 고도, 와이퍼·전조등, 속도, GNSS 품질(터널). 이 색인은 채굴 대상이 아니라 <b>분포 계산과 층화 평가</b>에 쓴다.</td><td>1.4: slice 정의, 중요도 가중</td></tr>
+<tr><td>S1 저밀도 전수 추론</td><td>1 fps로 현재 모델을 돌린다. 1 fps 지점마다 10 fps 짧은 묶음(3프레임)을 함께 처리해 시간 불일치를 계산한다. 신호는 ① 점수 ② 시간 불일치 ③ 사후 경로(방향지시등·차선 변경 구간 제외) ④ 기하 타당성(차선 폭, 평행성) ⑤ HD map 구간에서는 지도 차선과의 차이이다.</td><td>1.3: 사각지대가 다른 신호를 겹쳐 쓴다</td></tr>
+<tr><td>S2 사건화와 다양화</td><td>결합 점수 상위를 <b>시간 NMS로 사건 단위</b>로 묶는다. 시각 임베딩과 GNSS 위치로 군집화한 뒤, 군집당 소수만 남긴다. 같은 장소의 반복 통과는 하나로 센다.</td><td>1.2: 중복 제거, 사건 커버리지</td></tr>
+<tr><td>S3 진단</td><td>군집 대표를 사람이 보고 실패 유형을 태깅한다(마모, 공사 차선, 분기·합류, 교차로, 역광, 우천 반사, 차량 가림, 이중선 오인 등). 유형별 빈도와 심각도(차선 이탈 위험)로 다음 예산을 배분한다.</td><td>1.1: 상호작용 셀을 사람이 이름 붙여 slice로 승격</td></tr>
+<tr><td>S4 라벨링·분할</td><td>사건 단위로 <b>학습 추가분</b>과 <b>동결 challenge 평가셋</b>으로 나눈다. 같은 장소와 주행은 한쪽에만 둔다. V<sub>0</sub>는 유지하고, S0 분포로 중요도 가중해 전체 성능을 편향 없이 추정한다.</td><td>1.4: 누수 방지, 평균에 묻히지 않는 평가</td></tr>
+<tr><td>S5 학습 반영</td><td>D<sub>0</sub> + 채굴분을 섞는다. 채굴분 비율에는 상한을 두고 유형별로 균형을 맞춘다. 신호가 낮은(쉬운) 대량 프레임은 큰 teacher의 pseudo-label로 반지도 학습에 쓴다. 이렇게 하면 head 분포가 망각되지 않는다.</td><td>tail 개선 시 head 퇴행 방지</td></tr>
+<tr><td>S6 반복</td><td>새 모델로 S1을 재채점한다. 회차마다 <b>채굴 수율</b>(고른 프레임 중 실제 실패 비율)과 유형별 challenge 성능을 기록한다. 수율이 떨어지고 성능이 포화한 유형은 "졸업"시키고, 예산을 새 유형으로 옮긴다. 배포 게이트는 V<sub>0</sub>, 모든 slice, challenge 셋에서 기존 대비 δ 이상 하락이 없어야 한다는 것이다.</td><td>반복 개선의 종료·전환 기준</td></tr>
+</table>
+
+<h3>2.2 검증 실험</h3>
+<table>
+<tr><th style="width:6%">ID</th><th>독립 변수</th><th>측정</th><th style="width:27%">판단 기준</th></tr>
+<tr><td>E1</td><td>신호 {점수, 시간, 사후 경로, 기하, 지도} 단독·결합. 실데이터에서 무작위 5천 프레임에 라벨을 붙여 측정</td><td>AUROC, 예산별 정밀도와 사건 커버리지, 신호 간 상관</td><td>결합이 단일 최고 신호보다 사건 커버리지에서 우위인지 (근거 실험 재현)</td></tr>
+<tr><td>E2</td><td>채굴 전략 {무작위, 메타 층화, 단일 신호, 결합 + 사건 NMS + 군집 다양화}, 같은 예산 2만</td><td>재학습 후 challenge·V<sub>0</sub>·유형별 F1</td><td>같은 예산에서 tail 개선이 가장 큰 전략</td></tr>
+<tr><td>E3</td><td>채굴분 혼합 비율 {10, 30, 50}% × pseudo-label 유무</td><td>tail 개선 vs V<sub>0</sub>(head) 변화</td><td>V<sub>0</sub> 하락 ≤ 0.5%p에서 tail 최대</td></tr>
+<tr><td>E4</td><td>예산 배분: 1회 6만 vs 3회 × 2만 (총량 동일)</td><td>최종 성능, 회차별 수율</td><td>반복의 이득 정량화</td></tr>
+<tr><td>E5</td><td>평가 분할: 프레임 무작위 vs 주행·장소 단위</td><td>같은 모델의 추정 성능 차이</td><td>누수 크기 측정. 이후 장소 단위를 표준으로</td></tr>
+</table>
+
+<h2>3. 예상 결과 (Expected Results)</h2>
+<table>
+<tr><th>지표 (근거 실험 4,319프레임)</th><th class="n">무작위</th><th class="n">메타 층화</th><th class="n">시간 불일치 단독</th><th class="n">결합 + 시간 NMS</th></tr>
+<tr><td>예산 2%: 실패 사건 커버리지</td><td class="n">17%</td><td class="n">13%</td><td class="n">8%</td><td class="n"><b>45%</b></td></tr>
+<tr><td>예산 5%: 고른 프레임 중 실패 비율</td><td class="n">10%</td><td class="n">9%</td><td class="n"><b>93%</b></td><td class="n">16%</td></tr>
+<tr><td>예산 20%: 실패 사건 커버리지</td><td class="n">62%</td><td class="n">53%</td><td class="n"><b>75%</b></td><td class="n">68%</td></tr>
+</table>
+<ul>
+  <li><b>정밀도와 커버리지는 맞바꾸는 관계이다.</b> 단일 신호는 확실한 실패를 많이 고르지만 같은 사건에 몰리고, 결합 + NMS는 적은 예산으로 많은 사건을 건드린다. 그래서 예산을 두 단계로 쓴다. 회차 초반에는 결합 + NMS로 <b>사건 탐색</b>(S2–S3 진단 재료)을 하고, 유형이 정해진 뒤에는 해당 유형 안에서 시간 불일치 상위로 <b>깊이 채굴</b>한다.</li>
+  <li><b>회차별 예상 경로</b>: 1회차에 수율과 개선 폭이 가장 크다. 회차가 지날수록 졸업 유형이 늘고 수율은 떨어진다. 수율이 무작위 수준(약 10%)에 가까워지면 해당 신호로는 더 찾을 것이 없다는 뜻이다. 이때는 새 신호(지도 비교 확대, 운전자 개입 로그)를 추가할 시점이다.</li>
+  <li><b>평가 측 기대</b>: 장소 단위 분할(E5)은 프레임 분할보다 성능을 낮게 추정할 것이다(자기상관 0.85 → 누수). 이 차이가 지금 평가가 약점을 가린 정도이다.</li>
+  <li><b>위험</b>: 신호 기반 채굴은 모델이 "확신하며 일관되게" 틀리는 실패를 놓친다. 사후 경로·지도 비교 신호와, 예산의 10%를 S0 층화 무작위로 남겨 두는 것이 이 위험에 대한 보험이다.</li>
+</ul>
+
+<h2>4. 참고 논문 (References)</h2>
+<ol class="refs">
+  <li>B. Settles, "Active Learning Literature Survey," Univ. of Wisconsin–Madison, TR 1648, 2009. <span class="diff">— 불확실성 기반 샘플링의 기준. 본 리포트는 이를 사건 단위 커버리지 지표로 재평가했다.</span></li>
+  <li>O. Sener, S. Savarese, "Active Learning for Convolutional Neural Networks: A Core-Set Approach," ICLR 2018. <span class="diff">— 다양성 기반 선택. S2는 임베딩 대신 시간·위치 기반 사건 NMS를 먼저 적용한다.</span></li>
+  <li>W. H. Beluch et al., "The Power of Ensembles for Active Learning in Image Classification," CVPR 2018. <span class="diff">— 모델 불일치 신호. 본 리포트는 모델 간 대신 시간축 자기 불일치를 쓴다.</span></li>
+  <li>E. Haussmann et al., "Scalable Active Learning for Object Detection," IEEE IV 2020. <span class="diff">— 대규모 주행 데이터 능동학습. 본 리포트는 차선(연속 구조)과 사후 경로 신호, 사건 단위 평가로 다르게 접근한다.</span></li>
+  <li>S. Daftry et al., "Introspective Perception: Learning to Predict Failures in Vision Systems," IROS 2016. <span class="diff">— 실패 예측 신호. E1의 신호 검증 틀.</span></li>
+  <li>J. Kossen et al., "Active Testing: Sample-Efficient Model Evaluation," ICML 2021. <span class="diff">— 편향 표본으로 편향 없는 평가. S4의 중요도 가중 추정.</span></li>
+  <li>S. Eyuboglu et al., "Domino: Discovering Systematic Errors with Cross-Modal Embeddings," ICLR 2022. <span class="diff">— 오류 slice 발견. S3에서 사람 태깅과 결합한다.</span></li>
+  <li>X. Pan et al., "Spatial As Deep: Spatial CNN for Traffic Scene Understanding (CULane)," AAAI 2018; L. Chen et al., "PersFormer / OpenLane," ECCV 2022. <span class="diff">— 시나리오별 차선 평가 분할. 본 리포트는 이를 요인 설계 상호작용 셀로 확장한다.</span></li>
+  <li>Q. Xie et al., "Self-training with Noisy Student Improves ImageNet Classification," CVPR 2020. <span class="diff">— S5 pseudo-label 반지도.</span></li>
+  <li>B. Liao et al., "MapTR: Structured Modeling and Learning for Online Vectorized HD Map Construction," ICLR 2023; HiP-AD (Bench2Drive ckpt); X. Jia et al., "Bench2Drive," NeurIPS 2024 D&amp;B; A. Dosovitskiy et al., "CARLA," CoRL 2017. <span class="diff">— 벡터 차선 표현과 근거 실험 환경.</span></li>
+</ol>
+
+</body>
+</html>

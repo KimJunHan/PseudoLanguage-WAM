@@ -1,0 +1,22 @@
+{
+ "logs/drive13.csv": {
+  "wall_time_s": 678.2,
+  "lane_dev_mean": 0.3641822827938671,
+  "lane_dev_p95": 1.45,
+  "lane_dev_max": 4.37,
+  "traj_dev_p95": 0.9064999999999986,
+  "traj_dev_max": 1.07,
+  "speed_mean": 2.9141822827938673,
+  "length_m": 691.1620189174657
+ },
+ "logs/drive14.csv": {
+  "wall_time_s": 649.0,
+  "lane_dev_mean": 0.3718318584070796,
+  "lane_dev_p95": 1.44,
+  "lane_dev_max": 3.37,
+  "traj_dev_p95": 0.87,
+  "traj_dev_max": 1.09,
+  "speed_mean": 2.9415840707964604,
+  "length_m": 675.6900972561067
+ }
+}

@@ -1,0 +1,11 @@
+{
+  "gnss": {
+    "gnss_topic": "/gnss",
+    "min_baseline": 30.0,
+    "prior_inf_scale": [
+      1000000000.0,
+      1000000000.0,
+      100000000.0
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+<library path="sv_rviz_view">
+  <class name="sv_rviz_view/DirectedFollower" type="sv_rviz_view::DirectedFollower" base_class_type="rviz_common::ViewController">
+    <description>ThirdPersonFollower + /sv/rviz_view (geometry_msgs/Vector3: x=distance m, y=pitch rad, z=yaw rad) smooth camera changes</description>
+  </class>
+</library>

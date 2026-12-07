@@ -1,0 +1,25 @@
+# 데이터·산출물 (HF 로 배포)
+logs/
+eval_out/
+rl/runs*/
+*.pth
+*.pt
+*.zip
+*.pkl
+*.pcd
+*.las
+*.laz
+*.gpkg
+*.mcap
+*.db3
+*.npz
+# 빌드·캐시
+build/
+install/
+log/
+__pycache__/
+*.pyc
+.venv/
+# 비밀
+.env
+**/vworld_key.txt

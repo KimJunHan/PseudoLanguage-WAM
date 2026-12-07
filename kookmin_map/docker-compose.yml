@@ -1,0 +1,86 @@
+# CARLA 0.9.15 서버 + HiP-AD/Autoware 클라이언트를 한 번에 함께 띄운다.
+#
+#   docker compose up -d                 # carla 서버 + sv 개발 컨테이너 백그라운드 기동
+#   docker compose exec sv bash          # sv 컨테이너로 들어가 개발 (ROS/Autoware/HiP-AD venv 자동 활성화)
+#     python sweep.py --out results.csv  # CARLA_HOST=carla 가 기본값으로 쓰인다
+#   docker compose logs -f carla         # CARLA 서버 로그
+#   docker compose down                  # 둘 다 정리
+#
+# sv 컨테이너 안에서 CARLA 서버는 호스트명 "carla", 포트 2000 으로 접속된다.
+#   예) python smoke_test.py --host carla --port 2000 --frames 20 --town Town05
+#
+# GPU 2장(RTX 3080 Ti) 중 CARLA 렌더링은 GPU0, HiP-AD 추론은 GPU1 로 분리했다.
+# (device_ids 를 바꾸거나 둘 다 "0","1" 로 주면 공유도 가능)
+
+services:
+  carla:
+    image: carlasim/carla:0.9.15
+    # 기본은 화면 없이(-RenderOffScreen) 렌더링 — 관찰은 HiP-AD 노드의 "HiP-AD view" 창과 rviz 로 한다.
+    # CARLA spectator 창이 필요하면: CARLA_WINDOW="-windowed -ResX=1280 -ResY=720" docker compose up -d carla
+    # (먼저 호스트에서 `xhost +local:root`)
+    command: >
+      /bin/bash ./CarlaUE4.sh ${CARLA_WINDOW:--RenderOffScreen} -nosound
+      -carla-rpc-port=2000 -quality-level=Epic
+    environment:
+      # CARLA UE4 렌더링은 graphics capability 가 필요하므로 all 로 노출
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      - DISPLAY=${DISPLAY:-:1}
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: [gpu]
+    ports:
+      - "2000-2002:2000-2002"   # 호스트에서도 접속하고 싶을 때 (없어도 컨테이너끼리는 됨)
+    restart: unless-stopped
+    # CARLA 는 /dev/shm 을 많이 쓴다
+    shm_size: "2gb"
+
+  sv:
+    image: sv-hipad-aw:humble
+    build:
+      context: ./docker
+      dockerfile: Dockerfile
+    depends_on:
+      - carla
+    environment:
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      - CARLA_HOST=carla
+      - CARLA_PORT=2000
+      - DISPLAY=${DISPLAY:-:1}                   # rviz2 를 호스트 화면에 띄우기 위함
+      - QT_X11_NO_MITSHM=1
+      - CUDA_VISIBLE_DEVICES=1
+      # Autoware 권장 DDS. Fast DDS(기본)는 1600x900 카메라 6개 reliable 전송에서 멈춤이 있었다.
+      # 호스트 커널 버퍼 설정 필요: sudo sysctl -w net.core.rmem_max=2147483647 net.ipv4.ipfrag_time=3 net.ipv4.ipfrag_high_thresh=134217728
+      - RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+      - CYCLONEDDS_URI=file:///workspace/sv/docker/cyclonedds.xml
+    # GPU0 은 호스트 X 화면을 구동하므로 rviz2(GLX) 가 쓰려면 보여야 한다.
+    # CUDA 연산(HiP-AD, Autoware TensorRT)은 CUDA_VISIBLE_DEVICES=1 로 GPU1 에 고정 (CARLA 는 GPU0).
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0", "1"]
+              capabilities: [gpu]
+    volumes:
+      - ${HOME}/hipad_ckpts:/opt/HiP-AD/ckpts   # 체크포인트 재사용(재다운로드 방지)
+      - ./:/workspace/sv                         # 레포를 그대로 마운트해 개발
+      - ${HOME}/nas2:/workspace/nas2             # 데이터셋(nuScenes 등) 공유 스토리지
+      - ${HOME}/carla_0915:/opt/carla             # B2D 평가용 CARLA 0.9.15 바이너리 + AdditionalMaps (eval/b2d_eval.sh 가 서버를 직접 띄움)
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ${HOME}/autoware_data:/root/autoware_data   # Autoware 맵 (maps/Town01: lanelet2_map.osm, pointcloud_map.pcd)
+    working_dir: /workspace/sv
+    stdin_open: true
+    tty: true
+    shm_size: "8gb"
+    restart: unless-stopped   # 호스트 재부팅 후에도 carla 와 함께 자동 기동
+    # 개발용으로 계속 떠 있게; exec 로 들어가 작업.
+    # exec bash 셸에서도 ROS/Autoware/HiP-AD venv 가 자동 활성화되도록 bashrc 에 등록 (이미지 재빌드 불필요)
+    command: >
+      bash -c "grep -q bashrc_sv /root/.bashrc || echo 'source /workspace/sv/docker/bashrc_sv.sh' >> /root/.bashrc;
+      exec sleep infinity"

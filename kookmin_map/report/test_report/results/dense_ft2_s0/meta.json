@@ -1,0 +1,12 @@
+{
+ "policy": "ppo+dense+dr+ft+ft2+occl+perc+post+rlag+road_s0",
+ "tag": "dense_ft2_s0",
+ "date": "2026-12-03 10:19",
+ "md5": "3ed2316d5407",
+ "n": 50,
+ "sets": "base,dense",
+ "carla": 1,
+ "eps": 5,
+ "sites": 3,
+ "world": "Kookmin_carla_3d_v2"
+}

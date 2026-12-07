@@ -1,0 +1,14 @@
+{
+ "sensor_height": 1.7458519354124107,
+ "kept": 38078856,
+ "total": 59346024,
+ "classes": {
+  "ground": 12300189,
+  "marking": 100743,
+  "low": 3904052,
+  "object": 21773872
+ },
+ "below": 0.6,
+ "ceiling": 2.3,
+ "tol": 0.12
+}

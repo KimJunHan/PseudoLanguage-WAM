@@ -1,0 +1,855 @@
+{
+ "test": {
+  "dense_ft2_s0": {
+   "base": {
+    "n": 400,
+    "sr": 0.925,
+    "coll": 0.0025
+   },
+   "dense": {
+    "n": 400,
+    "sr": 0.815,
+    "coll": 0.0275
+   },
+   "carla": {
+    "n": 120,
+    "sr": 0.9,
+    "coll": 0.016666666666666666
+   },
+   "carla_dense": {
+    "n": 120,
+    "sr": 0.8083333333333333,
+    "coll": 0.041666666666666664
+   }
+  },
+  "dense_ft2_s1": {
+   "base": {
+    "n": 400,
+    "sr": 0.9575,
+    "coll": 0.0025
+   },
+   "dense": {
+    "n": 400,
+    "sr": 0.4425,
+    "coll": 0.0225
+   }
+  },
+  "dense_ft2_s2": {
+   "base": {
+    "n": 400,
+    "sr": 0.93,
+    "coll": 0.0075
+   },
+   "dense": {
+    "n": 400,
+    "sr": 0.6475,
+    "coll": 0.0525
+   }
+  },
+  "dense_ft2_s3": {
+   "base": {
+    "n": 400,
+    "sr": 0.815,
+    "coll": 0.0075
+   },
+   "dense": {
+    "n": 400,
+    "sr": 0.4875,
+    "coll": 0.0775
+   }
+  },
+  "dense_ft2_s4": {
+   "base": {
+    "n": 400,
+    "sr": 0.9025,
+    "coll": 0.0
+   },
+   "dense": {
+    "n": 400,
+    "sr": 0.3975,
+    "coll": 0.0425
+   }
+  },
+  "dense_ft_s0": {
+   "base": {
+    "n": 400,
+    "sr": 0.915,
+    "coll": 0.0025
+   },
+   "dense": {
+    "n": 400,
+    "sr": 0.665,
+    "coll": 0.09
+   },
+   "carla": {
+    "n": 120,
+    "sr": 0.9083333333333333,
+    "coll": 0.016666666666666666
+   },
+   "carla_dense": {
+    "n": 120,
+    "sr": 0.6333333333333333,
+    "coll": 0.06666666666666667
+   }
+  },
+  "final_s0": {
+   "base": {
+    "n": 400,
+    "sr": 0.965,
+    "coll": 0.0025
+   },
+   "dense": {
+    "n": 400,
+    "sr": 0.3025,
+    "coll": 0.1575
+   },
+   "carla": {
+    "n": 120,
+    "sr": 0.9666666666666667,
+    "coll": 0.008333333333333333
+   },
+   "carla_dense": {
+    "n": 120,
+    "sr": 0.5083333333333333,
+    "coll": 0.08333333333333333
+   }
+  },
+  "pid": {
+   "base": {
+    "n": 400,
+    "sr": 0.535,
+    "coll": 0.1975
+   },
+   "dense": {
+    "n": 400,
+    "sr": 0.465,
+    "coll": 0.21
+   },
+   "carla": {
+    "n": 120,
+    "sr": 0.48333333333333334,
+    "coll": 0.325
+   },
+   "carla_dense": {
+    "n": 120,
+    "sr": 0.35833333333333334,
+    "coll": 0.2833333333333333
+   }
+  }
+ },
+ "track": {
+  "b2d": {
+   "done": 0.9907407407407407,
+   "cte_rms": 0.12839625364238222,
+   "cte_max": 0.42945034255026193,
+   "hdg_rms_deg": 3.1353635252771226,
+   "v_err_rms": 0.832472273989003,
+   "v_over": 1.2865393874062787,
+   "jerk_rms": 13.423975052426371,
+   "a_lat_max": 3.416838411558277,
+   "a_lon_min": -11.507391899462625,
+   "brake_toggles": 5.212962962962963,
+   "stop_err": -1.3348827056377177,
+   "n": 216,
+   "fail": 2
+  },
+  "pp_pid": {
+   "done": 0.9814814814814815,
+   "cte_rms": 0.09070808210985021,
+   "cte_max": 0.42220936244857327,
+   "hdg_rms_deg": 3.408273711612484,
+   "v_err_rms": 0.3357381680169598,
+   "v_over": 0.8357084209539175,
+   "jerk_rms": 4.206195971421658,
+   "a_lat_max": 2.796300923751474,
+   "a_lon_min": -5.979276784713689,
+   "brake_toggles": 0.9351851851851852,
+   "stop_err": -1.282923319229628,
+   "n": 216,
+   "fail": 4
+  },
+  "cascade": {
+   "done": 0.9907407407407407,
+   "cte_rms": 0.145053939455207,
+   "cte_max": 0.5917881356211314,
+   "hdg_rms_deg": 3.6422712970625786,
+   "v_err_rms": 0.4422326922500556,
+   "v_over": 1.6128971105051377,
+   "jerk_rms": 4.2839329620646405,
+   "a_lat_max": 2.7652831305214978,
+   "a_lon_min": -6.372336866255898,
+   "brake_toggles": 1.1851851851851851,
+   "stop_err": -0.6550263553238681,
+   "n": 216,
+   "fail": 2
+  },
+  "res_v1_650k": {
+   "done": 0.9953703703703703,
+   "cte_rms": 0.08394115834147507,
+   "cte_max": 0.4957273392457318,
+   "hdg_rms_deg": 3.1803286359325975,
+   "v_err_rms": 0.4224055298577881,
+   "v_over": 1.171252304495448,
+   "jerk_rms": 4.181778154491644,
+   "a_lat_max": 2.4966526513641516,
+   "a_lon_min": -6.104617848695626,
+   "brake_toggles": 0.8148148148148148,
+   "stop_err": -0.5886951744248806,
+   "n": 216,
+   "fail": 1
+  },
+  "res_v1_1250k": {
+   "done": 0.9953703703703703,
+   "cte_rms": 0.10884960933052996,
+   "cte_max": 0.5076031570102861,
+   "hdg_rms_deg": 3.274475246841455,
+   "v_err_rms": 0.3638810097395155,
+   "v_over": 1.0034197801903841,
+   "jerk_rms": 4.282111348278644,
+   "a_lat_max": 2.4828708638196906,
+   "a_lon_min": -6.157445744793303,
+   "brake_toggles": 0.8425925925925926,
+   "stop_err": -0.9096118493639754,
+   "n": 216,
+   "fail": 1
+  }
+ },
+ "res_v2_val": {
+  "ref_res_v1_ppo_650000_steps": {
+   "score": 5.63533202063875,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.0891848895576023,
+   "v_err_rms": 0.432938266238523,
+   "v_over": 1.369044049523033,
+   "jerk_rms": 4.666025480135684,
+   "stop_err": -0.725180363076543,
+   "a_lon_min": -6.709891464885948,
+   "path": "rl/pid_track/runs/res_v1/ppo_650000_steps.zip"
+  },
+  "ref_res_v1b_final": {
+   "score": 6.04315471819249,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.1169085557439477,
+   "v_err_rms": 0.3772611671189485,
+   "v_over": 1.0835586447666954,
+   "jerk_rms": 4.792516358413044,
+   "stop_err": -0.9698178444408825,
+   "a_lon_min": -6.530216547898683,
+   "path": "rl/pid_track/runs/res_v1b/final.zip"
+  },
+  "ppo_50000_steps": {
+   "score": 5.761334066228596,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10355339234753078,
+   "v_err_rms": 0.4369377697630015,
+   "v_over": 1.344695012891271,
+   "jerk_rms": 4.61495966567684,
+   "stop_err": -0.7070860448458957,
+   "a_lon_min": -6.654589653128798,
+   "path": "rl/pid_track/runs/res_v2/ppo_50000_steps.zip"
+  },
+  "ppo_100000_steps": {
+   "score": 5.830109769142346,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.113878905957852,
+   "v_err_rms": 0.43112199201392015,
+   "v_over": 1.4321696256783,
+   "jerk_rms": 4.649027033813993,
+   "stop_err": -0.6022915658237361,
+   "a_lon_min": -6.725407754850632,
+   "path": "rl/pid_track/runs/res_v2/ppo_100000_steps.zip"
+  },
+  "ppo_150000_steps": {
+   "score": 5.979397369736037,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.11721837071770687,
+   "v_err_rms": 0.43772856703671637,
+   "v_over": 1.42015279059562,
+   "jerk_rms": 4.654020365200651,
+   "stop_err": -0.6900305825924041,
+   "a_lon_min": -6.583341324898566,
+   "path": "rl/pid_track/runs/res_v2/ppo_150000_steps.zip"
+  },
+  "ppo_200000_steps": {
+   "score": 5.719229696872229,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10377121219545656,
+   "v_err_rms": 0.427635200324005,
+   "v_over": 1.4162165574668837,
+   "jerk_rms": 4.652665555504231,
+   "stop_err": -0.6514148884288756,
+   "a_lon_min": -6.526168205060767,
+   "path": "rl/pid_track/runs/res_v2/ppo_200000_steps.zip"
+  },
+  "ppo_250000_steps": {
+   "score": 5.923614695697095,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10538072654620369,
+   "v_err_rms": 0.43301518465429634,
+   "v_over": 1.3649887734872292,
+   "jerk_rms": 4.624899285400947,
+   "stop_err": -0.7845261066586353,
+   "a_lon_min": -6.715117283573379,
+   "path": "rl/pid_track/runs/res_v2/ppo_250000_steps.zip"
+  },
+  "ppo_300000_steps": {
+   "score": 5.848932029570781,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10108684295499065,
+   "v_err_rms": 0.4125506061938666,
+   "v_over": 1.3712143447755374,
+   "jerk_rms": 4.5637422847386135,
+   "stop_err": -0.7977973680524381,
+   "a_lon_min": -6.552071188325633,
+   "path": "rl/pid_track/runs/res_v2/ppo_300000_steps.zip"
+  },
+  "ppo_350000_steps": {
+   "score": 5.919818917671414,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.0971134591092482,
+   "v_err_rms": 0.379526826069936,
+   "v_over": 1.2989534382850978,
+   "jerk_rms": 4.689206142305733,
+   "stop_err": -0.9453426670742845,
+   "a_lon_min": -6.562653717371061,
+   "path": "rl/pid_track/runs/res_v2/ppo_350000_steps.zip"
+  },
+  "ppo_400000_steps": {
+   "score": 6.036558391716743,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.1104653623229855,
+   "v_err_rms": 0.37378687194282556,
+   "v_over": 1.2560457975567734,
+   "jerk_rms": 4.719184193206285,
+   "stop_err": -0.9411683514878911,
+   "a_lon_min": -6.560479944816565,
+   "path": "rl/pid_track/runs/res_v2/ppo_400000_steps.zip"
+  },
+  "ppo_450000_steps": {
+   "score": 6.032437725290068,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.11462028227362635,
+   "v_err_rms": 0.36730597812541677,
+   "v_over": 1.2816261375265046,
+   "jerk_rms": 4.734572196859732,
+   "stop_err": -0.9014760624436278,
+   "a_lon_min": -6.604818207513481,
+   "path": "rl/pid_track/runs/res_v2/ppo_450000_steps.zip"
+  },
+  "ppo_500000_steps": {
+   "score": 5.8631825942844875,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10094832152279125,
+   "v_err_rms": 0.35800347330820803,
+   "v_over": 1.138563350964529,
+   "jerk_rms": 4.751761246621544,
+   "stop_err": -0.9866619351003981,
+   "a_lon_min": -6.498684710479079,
+   "path": "rl/pid_track/runs/res_v2/ppo_500000_steps.zip"
+  },
+  "ppo_550000_steps": {
+   "score": 5.876535979460815,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10861062881876568,
+   "v_err_rms": 0.3457052027466412,
+   "v_over": 1.1067532181602744,
+   "jerk_rms": 4.7597019054901475,
+   "stop_err": -0.969954128210676,
+   "a_lon_min": -6.491890885324189,
+   "path": "rl/pid_track/runs/res_v2/ppo_550000_steps.zip"
+  },
+  "ppo_600000_steps": {
+   "score": 5.891772783986536,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10469022995870657,
+   "v_err_rms": 0.3325314632544545,
+   "v_over": 1.0880565891734035,
+   "jerk_rms": 4.813877310461891,
+   "stop_err": -1.0291675015202024,
+   "a_lon_min": -6.566661649457975,
+   "path": "rl/pid_track/runs/res_v2/ppo_600000_steps.zip"
+  },
+  "ppo_650000_steps": {
+   "score": 6.260407233734469,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.1125800064920172,
+   "v_err_rms": 0.3316393347235066,
+   "v_over": 1.105880790366105,
+   "jerk_rms": 4.8637424410132795,
+   "stop_err": -1.1761851106240317,
+   "a_lon_min": -6.65535575352953,
+   "path": "rl/pid_track/runs/res_v2/ppo_650000_steps.zip"
+  },
+  "ppo_700000_steps": {
+   "score": 6.140952050298541,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.11762586364716093,
+   "v_err_rms": 0.32594656116800297,
+   "v_over": 1.087664749879352,
+   "jerk_rms": 4.732856670356977,
+   "stop_err": -1.1028401320102066,
+   "a_lon_min": -6.556478770550166,
+   "path": "rl/pid_track/runs/res_v2/ppo_700000_steps.zip"
+  },
+  "ppo_750000_steps": {
+   "score": 6.11976782812186,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10593355902735876,
+   "v_err_rms": 0.336466492451392,
+   "v_over": 1.003284417160192,
+   "jerk_rms": 4.758445472826658,
+   "stop_err": -1.202409832377781,
+   "a_lon_min": -6.5186969537554695,
+   "path": "rl/pid_track/runs/res_v2/ppo_750000_steps.zip"
+  },
+  "ppo_800000_steps": {
+   "score": 6.109504035448387,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.11030996316094113,
+   "v_err_rms": 0.3467548204632655,
+   "v_over": 0.9936507408865304,
+   "jerk_rms": 4.7218907840627065,
+   "stop_err": -1.1588933595281514,
+   "a_lon_min": -6.422719332218724,
+   "path": "rl/pid_track/runs/res_v2/ppo_800000_steps.zip"
+  },
+  "ppo_850000_steps": {
+   "score": 5.894350107443569,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.10187037183928165,
+   "v_err_rms": 0.33844212726716094,
+   "v_over": 0.9905572959442099,
+   "jerk_rms": 4.651595769999597,
+   "stop_err": -1.1166017405200037,
+   "a_lon_min": -6.443442013701935,
+   "path": "rl/pid_track/runs/res_v2/ppo_850000_steps.zip"
+  },
+  "ppo_900000_steps": {
+   "score": 5.840826516595834,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.09707442407281035,
+   "v_err_rms": 0.3269411793387321,
+   "v_over": 0.9015911552770236,
+   "jerk_rms": 4.691852765837849,
+   "stop_err": -1.1767597823470826,
+   "a_lon_min": -6.321024708862153,
+   "path": "rl/pid_track/runs/res_v2/ppo_900000_steps.zip"
+  },
+  "ppo_950000_steps": {
+   "score": 5.829445599925929,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.09433527368947447,
+   "v_err_rms": 0.3258906035908635,
+   "v_over": 0.8831796201359654,
+   "jerk_rms": 4.662229158394244,
+   "stop_err": -1.2056494395304789,
+   "a_lon_min": -6.35684446930002,
+   "path": "rl/pid_track/runs/res_v2/ppo_950000_steps.zip"
+  },
+  "ppo_1000000_steps": {
+   "score": 5.997416217138325,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.09866544093852657,
+   "v_err_rms": 0.310380060695528,
+   "v_over": 0.8622648456061999,
+   "jerk_rms": 4.74390969332641,
+   "stop_err": -1.2951703514643615,
+   "a_lon_min": -6.381923527514982,
+   "path": "rl/pid_track/runs/res_v2/ppo_1000000_steps.zip"
+  },
+  "final": {
+   "score": 5.9772568262672925,
+   "fail": 0,
+   "n": 36,
+   "cte_rms": 0.09864123892391247,
+   "v_err_rms": 0.3052977149480463,
+   "v_over": 0.8627530216349864,
+   "jerk_rms": 4.758372633585165,
+   "stop_err": -1.288200244972213,
+   "a_lon_min": -6.376177014151145,
+   "path": "rl/pid_track/runs/res_v2/final.zip"
+  }
+ },
+ "wam": {
+  "b2d_pid_ctrl6": {
+   "ds": 83.537179,
+   "rc": 100.0,
+   "pen": 0.835372,
+   "coll_veh": 2,
+   "blocked": 0,
+   "off_lane": 2,
+   "routes": [
+    {
+     "id": "24330",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 91.163796,
+     "inf": {
+      "outside_route_lanes": 1
+     },
+     "t": 33.4,
+     "town": "Town10HD"
+    },
+    {
+     "id": "24340",
+     "name": "ControlLoss",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 90.059276,
+     "inf": {
+      "outside_route_lanes": 1
+     },
+     "t": 14.2,
+     "town": "Town10HD"
+    },
+    {
+     "id": "26406",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 32.05,
+     "town": "Town04"
+    },
+    {
+     "id": "26956",
+     "name": "SignalizedJunctionRightTurn",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 28.85,
+     "town": "Town05"
+    },
+    {
+     "id": "27515",
+     "name": "PedestrianCrossing",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 91.15,
+     "town": "Town03"
+    },
+    {
+     "id": "28111",
+     "name": "T_Junction",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 15.05,
+     "town": "Town04"
+    }
+   ],
+   "teacher_ms": 4116.0
+  },
+  "cascade_ctrl6": {
+   "ds": 72.323,
+   "rc": 87.205,
+   "pen": 0.8,
+   "coll_veh": 3,
+   "blocked": 1,
+   "off_lane": 0,
+   "routes": [
+    {
+     "id": "24330",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 27.8,
+     "town": "Town10HD"
+    },
+    {
+     "id": "24340",
+     "name": "ControlLoss",
+     "status": "Failed - Agent got blocked",
+     "rc": 23.23,
+     "ds": 13.938,
+     "inf": {
+      "collisions_vehicle": 1,
+      "vehicle_blocked": 1
+     },
+     "t": 66.15,
+     "town": "Town10HD"
+    },
+    {
+     "id": "26406",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 37.35,
+     "town": "Town04"
+    },
+    {
+     "id": "26956",
+     "name": "SignalizedJunctionRightTurn",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 23.65,
+     "town": "Town05"
+    },
+    {
+     "id": "27515",
+     "name": "PedestrianCrossing",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 94.3,
+     "town": "Town03"
+    },
+    {
+     "id": "28111",
+     "name": "T_Junction",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 20.1,
+     "town": "Town04"
+    }
+   ],
+   "brake_lag_s": {
+    "24330": 1.05,
+    "24340": 0.0,
+    "26406": 0.0,
+    "26956": 1.725,
+    "27515": 0.0,
+    "28111": 0.625
+   },
+   "brake_when_pid_brakes": 0.29636423538128537,
+   "ctrl_ms": 1.251550555229187,
+   "ctrl_ms_p99": 2.5442190313339235,
+   "teacher_ms": 4131.0
+  },
+  "cascade_res_ctrl6": {
+   "ds": 52.379929,
+   "rc": 84.301667,
+   "pen": 0.616972,
+   "coll_veh": 6,
+   "blocked": 2,
+   "off_lane": 2,
+   "routes": [
+    {
+     "id": "24330",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 28.1,
+     "town": "Town10HD"
+    },
+    {
+     "id": "24340",
+     "name": "ControlLoss",
+     "status": "Failed - Agent got blocked",
+     "rc": 18.01,
+     "ds": 10.806,
+     "inf": {
+      "collisions_vehicle": 1,
+      "vehicle_blocked": 1
+     },
+     "t": 65.5,
+     "town": "Town10HD"
+    },
+    {
+     "id": "26406",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 36.0,
+     "inf": {
+      "collisions_vehicle": 2
+     },
+     "t": 42.35,
+     "town": "Town04"
+    },
+    {
+     "id": "26956",
+     "name": "SignalizedJunctionRightTurn",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 59.186522,
+     "inf": {
+      "collisions_vehicle": 1,
+      "outside_route_lanes": 1
+     },
+     "t": 23.9,
+     "town": "Town05"
+    },
+    {
+     "id": "27515",
+     "name": "PedestrianCrossing",
+     "status": "Failed - Agent got blocked",
+     "rc": 87.8,
+     "ds": 48.287052,
+     "inf": {
+      "collisions_vehicle": 1,
+      "outside_route_lanes": 1,
+      "vehicle_blocked": 1
+     },
+     "t": 123.2,
+     "town": "Town03"
+    },
+    {
+     "id": "28111",
+     "name": "T_Junction",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 15.55,
+     "town": "Town04"
+    }
+   ],
+   "brake_lag_s": {
+    "24330": 1.075,
+    "24340": 0.0,
+    "26406": 0.65,
+    "26956": 0.55,
+    "27515": 0.0,
+    "28111": 5.65
+   },
+   "brake_when_pid_brakes": 0.2686292926470439,
+   "ctrl_ms": 2.031904697418213,
+   "ctrl_ms_p99": 3.405498902797699,
+   "teacher_ms": 4119.0
+  },
+  "cascade_safe_ctrl6": {
+   "ds": 68.663333,
+   "rc": 88.663333,
+   "pen": 0.8,
+   "coll_veh": 3,
+   "blocked": 1,
+   "off_lane": 0,
+   "routes": [
+    {
+     "id": "24330",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 29.3,
+     "town": "Town10HD"
+    },
+    {
+     "id": "24340",
+     "name": "ControlLoss",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 109.35,
+     "town": "Town10HD"
+    },
+    {
+     "id": "26406",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 37.55,
+     "town": "Town04"
+    },
+    {
+     "id": "26956",
+     "name": "SignalizedJunctionRightTurn",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 25.45,
+     "town": "Town05"
+    },
+    {
+     "id": "27515",
+     "name": "PedestrianCrossing",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 93.95,
+     "town": "Town03"
+    },
+    {
+     "id": "28111",
+     "name": "T_Junction",
+     "status": "Failed - Agent got blocked",
+     "rc": 31.98,
+     "ds": 31.98,
+     "inf": {
+      "vehicle_blocked": 1
+     },
+     "t": 67.8,
+     "town": "Town04"
+    }
+   ],
+   "brake_lag_s": {
+    "24330": 0.35000000000000003,
+    "24340": 0.0,
+    "26406": 3.2,
+    "26956": 0.75,
+    "27515": 0.0,
+    "28111": 0.0
+   },
+   "brake_when_pid_brakes": 0.35671570897102356,
+   "ctrl_ms": 1.2500317096710205,
+   "ctrl_ms_p99": 2.548028085231781,
+   "merge_frac_hard": 0.5692074848651624,
+   "merge_frac_soft": 0.007429829389102917,
+   "merge_frac_hold": 0.0,
+   "merge_frac_launch": 0.0,
+   "teacher_ms": 4119.0
+  }
+ }
+}

@@ -1,0 +1,259 @@
+# Hyundai Sonata 6-camera + VLP-32 rig (calibrated 2026-09-20 cam0, 2026-09-28 cam1-5) — camera intrinsics + camera<-LiDAR extrinsics for all cameras
+# + INS<-LiDAR extrinsic and GNSS antenna lever arm (added 2026-11-09 from bag 20261105_152052, tools/lidar_imu_extrinsic.py; see 'ins' / 'gnss_antenna' at the bottom)
+# generated 2026-09-28 19:06:53 by tools/calibration/merge_calib.py
+#
+# Frames: lidar = x forward, y left, z up (ROS); camera = optical: x right, y down, z forward
+# Convention: p_cam = R_cam_lidar * p_lidar + t_cam_lidar   (T_cam_lidar maps LiDAR points into the camera)
+# viewing_direction: yaw 0 = forward, +90 = left, +-180 = rear; camera_position is in the LiDAR frame [m]
+# stamp_minus_exposure_ms: image.header.stamp - actual exposure (use to pair images with LiDAR scans)
+
+rig: Hyundai Sonata 6-camera + VLP-32 rig (calibrated 2026-09-20 cam0, 2026-09-28 cam1-5)
+lidar_frame_id: velodyne
+cameras:
+  cam0:
+    frame_id: cam0
+    image_width: 1280
+    image_height: 720
+    fx: 690.516242
+    fy: 690.821798
+    cx: 637.689178
+    cy: 360.599901
+    camera_matrix:            # 3x3 row-major
+      [690.516242, 0.0, 637.689178,
+       0.0, 690.821798, 360.599901,
+       0.0, 0.0, 1.0]
+    distortion: [-0.276120, 0.056905, -0.000061, 0.000354, 0.000000]   # k1 k2 p1 p2 k3 (plumb_bob)
+    T_cam_lidar:              # 4x4, LiDAR -> camera
+      [[  0.012793,  -0.999918,   0.001073,  -0.003560],
+       [  0.003686,  -0.001026,  -0.999993,  -0.277101],
+       [  0.999911,   0.012797,   0.003672,  -0.597953],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    T_lidar_cam:              # 4x4, camera -> LiDAR (inverse)
+      [[  0.012793,   0.003686,   0.999911,   0.598967],
+       [ -0.999918,  -0.001026,   0.012797,   0.003809],
+       [  0.001073,  -0.999993,   0.003672,  -0.274899],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    t_cam_lidar: [-0.003560, -0.277101, -0.597953]
+    quaternion_cam_lidar_xyzw: [0.502530, -0.495608, 0.497972, 0.503845]
+    camera_position_in_lidar: [0.598967, 0.003809, -0.274899]   # +60 cm fwd, +0 cm left, -27 cm up
+    quaternion_lidar_cam_xyzw: [-0.502530, 0.495608, -0.497972, 0.503845]
+    viewing_direction_deg: {yaw: 0.73, pitch: 0.21, roll: -0.06}
+    stamp_minus_exposure_ms: 125.0
+    quality: {frames: 9, boards: 40, points: 360, reprojection_rms_px: 2.91, leave_one_out_rot_deg: 0.11, leave_one_out_trans_mm: 15.0, stable: true}
+    solved_at: ''
+    ros2_tf:
+      velodyne_to_cam0: ros2 run tf2_ros static_transform_publisher 0.598967 0.003809 -0.274899 -0.502530 0.495608 -0.497972 0.503845 velodyne cam0
+
+  cam1:
+    frame_id: cam1
+    image_width: 1280
+    image_height: 720
+    fx: 700.781989
+    fy: 702.097099
+    cx: 649.700856
+    cy: 345.452097
+    camera_matrix:            # 3x3 row-major
+      [700.781989, 0.0, 649.700856,
+       0.0, 702.097099, 345.452097,
+       0.0, 0.0, 1.0]
+    distortion: [-0.285017, 0.060908, 0.000753, -0.001042, 0.000000]   # k1 k2 p1 p2 k3 (plumb_bob)
+    T_cam_lidar:              # 4x4, LiDAR -> camera
+      [[ -0.868980,  -0.494782,  -0.008068,   0.265361],
+       [  0.010600,  -0.002312,  -0.999941,  -0.277340],
+       [  0.494734,  -0.869014,   0.007254,  -0.621143],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    T_lidar_cam:              # 4x4, camera -> LiDAR (inverse)
+      [[ -0.868980,   0.010600,   0.494734,   0.540833],
+       [ -0.494782,  -0.002312,  -0.869014,  -0.409127],
+       [ -0.008068,  -0.999941,   0.007254,  -0.270677],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    t_cam_lidar: [0.265361, -0.277340, -0.621143]
+    quaternion_cam_lidar_xyzw: [0.177537, -0.681802, 0.685300, 0.184365]
+    camera_position_in_lidar: [0.540833, -0.409127, -0.270677]   # +54 cm fwd, -41 cm left, -27 cm up
+    quaternion_lidar_cam_xyzw: [-0.177537, 0.681802, -0.685300, 0.184365]
+    viewing_direction_deg: {yaw: -60.35, pitch: 0.42, roll: 0.46}
+    stamp_minus_exposure_ms: 87.0
+    quality: {frames: 3, boards: 18, points: 162, reprojection_rms_px: 5.21, leave_one_out_rot_deg: 0.25, leave_one_out_trans_mm: 33.6, stable: false}
+    solved_at: '2026-09-28 16:43:04'
+    ros2_tf:
+      velodyne_to_cam1: ros2 run tf2_ros static_transform_publisher 0.540833 -0.409127 -0.270677 -0.177537 0.681802 -0.685300 0.184365 velodyne cam1
+
+  cam2:
+    frame_id: cam2
+    image_width: 1280
+    image_height: 720
+    fx: 688.422577
+    fy: 690.045881
+    cx: 645.031383
+    cy: 352.682278
+    camera_matrix:            # 3x3 row-major
+      [688.422577, 0.0, 645.031383,
+       0.0, 690.045881, 352.682278,
+       0.0, 0.0, 1.0]
+    distortion: [-0.285512, 0.060462, 0.000458, -0.000265, 0.000000]   # k1 k2 p1 p2 k3 (plumb_bob)
+    T_cam_lidar:              # 4x4, LiDAR -> camera
+      [[ -0.872304,   0.488962,  -0.001358,   0.478701],
+       [ -0.003607,  -0.009212,  -0.999951,  -0.301027],
+       [ -0.488951,  -0.872256,   0.009800,  -0.321864],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    T_lidar_cam:              # 4x4, camera -> LiDAR (inverse)
+      [[ -0.872304,  -0.003607,  -0.488951,   0.259111],
+       [  0.488962,  -0.009212,  -0.872256,  -0.517588],
+       [ -0.001358,  -0.999951,   0.009800,  -0.297208],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    t_cam_lidar: [0.478701, -0.301027, -0.321864]
+    quaternion_cam_lidar_xyzw: [0.178262, 0.680678, -0.687626, 0.179083]
+    camera_position_in_lidar: [0.259111, -0.517588, -0.297208]   # +26 cm fwd, -52 cm left, -30 cm up
+    quaternion_lidar_cam_xyzw: [-0.178262, -0.680678, 0.687626, 0.179083]
+    viewing_direction_deg: {yaw: -119.27, pitch: 0.56, roll: 0.08}
+    stamp_minus_exposure_ms: 87.0
+    quality: {frames: 3, boards: 18, points: 162, reprojection_rms_px: 2.81, leave_one_out_rot_deg: 0.07, leave_one_out_trans_mm: 10.7, stable: true}
+    solved_at: '2026-09-28 16:58:39'
+    ros2_tf:
+      velodyne_to_cam2: ros2 run tf2_ros static_transform_publisher 0.259111 -0.517588 -0.297208 -0.178262 -0.680678 0.687626 0.179083 velodyne cam2
+
+  cam3:
+    frame_id: cam3
+    image_width: 1280
+    image_height: 720
+    fx: 687.548479
+    fy: 690.754136
+    cx: 644.059223
+    cy: 342.406051
+    camera_matrix:            # 3x3 row-major
+      [687.548479, 0.0, 644.059223,
+       0.0, 690.754136, 342.406051,
+       0.0, 0.0, 1.0]
+    distortion: [-0.268977, 0.053298, -0.000422, -0.001604, 0.000000]   # k1 k2 p1 p2 k3 (plumb_bob)
+    T_cam_lidar:              # 4x4, LiDAR -> camera
+      [[  0.044660,   0.999002,   0.000078,   0.020028],
+       [ -0.002146,   0.000174,  -0.999998,  -0.157560],
+       [ -0.999000,   0.044660,   0.002152,  -0.586617],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    T_lidar_cam:              # 4x4, camera -> LiDAR (inverse)
+      [[  0.044660,  -0.002146,  -0.999000,  -0.587263],
+       [  0.999002,   0.000174,   0.044660,   0.006217],
+       [  0.000078,  -0.999998,   0.002152,  -0.156299],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    t_cam_lidar: [0.020028, -0.157560, -0.586617]
+    quaternion_cam_lidar_xyzw: [0.510474, 0.488201, -0.489213, 0.511612]
+    camera_position_in_lidar: [-0.587263, 0.006217, -0.156299]   # -59 cm fwd, +1 cm left, -16 cm up
+    quaternion_lidar_cam_xyzw: [-0.510474, -0.488201, 0.489213, 0.511612]
+    viewing_direction_deg: {yaw: 177.44, pitch: 0.12, roll: -0.00}
+    stamp_minus_exposure_ms: 87.0
+    quality: {frames: 3, boards: 18, points: 162, reprojection_rms_px: 3.69, leave_one_out_rot_deg: 0.16, leave_one_out_trans_mm: 31.1, stable: false}
+    solved_at: '2026-09-28 18:14:36'
+    ros2_tf:
+      velodyne_to_cam3: ros2 run tf2_ros static_transform_publisher -0.587263 0.006217 -0.156299 -0.510474 -0.488201 0.489213 0.511612 velodyne cam3
+
+  cam4:
+    frame_id: cam4
+    image_width: 1280
+    image_height: 720
+    fx: 686.788102
+    fy: 685.459750
+    cx: 654.928513
+    cy: 348.679261
+    camera_matrix:            # 3x3 row-major
+      [686.788102, 0.0, 654.928513,
+       0.0, 685.459750, 348.679261,
+       0.0, 0.0, 1.0]
+    distortion: [-0.284270, 0.060766, 0.001468, -0.000576, 0.000000]   # k1 k2 p1 p2 k3 (plumb_bob)
+    T_cam_lidar:              # 4x4, LiDAR -> camera
+      [[  0.873086,   0.487404,   0.012595,  -0.496863],
+       [  0.003860,   0.018922,  -0.999814,  -0.297836],
+       [ -0.487551,   0.872971,   0.014640,  -0.376556],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    T_lidar_cam:              # 4x4, camera -> LiDAR (inverse)
+      [[  0.873086,   0.003860,  -0.487551,   0.251363],
+       [  0.487404,   0.018922,   0.872971,   0.576532],
+       [  0.012595,  -0.999814,   0.014640,  -0.286009],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    t_cam_lidar: [-0.496863, -0.297836, -0.376556]
+    quaternion_cam_lidar_xyzw: [0.678145, 0.181106, -0.175094, 0.690407]
+    camera_position_in_lidar: [0.251363, 0.576532, -0.286009]   # +25 cm fwd, +58 cm left, -29 cm up
+    quaternion_lidar_cam_xyzw: [-0.678145, -0.181106, 0.175094, 0.690407]
+    viewing_direction_deg: {yaw: 119.18, pitch: 0.84, roll: -0.72}
+    stamp_minus_exposure_ms: 125.0
+    quality: {frames: 3, boards: 18, points: 162, reprojection_rms_px: 4.22, leave_one_out_rot_deg: 0.18, leave_one_out_trans_mm: 27.6, stable: false}
+    solved_at: '2026-09-28 18:26:55'
+    ros2_tf:
+      velodyne_to_cam4: ros2 run tf2_ros static_transform_publisher 0.251363 0.576532 -0.286009 -0.678145 -0.181106 0.175094 0.690407 velodyne cam4
+
+  cam5:
+    frame_id: cam5
+    image_width: 1280
+    image_height: 720
+    fx: 700.730468
+    fy: 699.442644
+    cx: 628.076734
+    cy: 361.723647
+    camera_matrix:            # 3x3 row-major
+      [700.730468, 0.0, 628.076734,
+       0.0, 699.442644, 361.723647,
+       0.0, 0.0, 1.0]
+    distortion: [-0.281045, 0.058638, 0.000025, 0.000942, 0.000000]   # k1 k2 p1 p2 k3 (plumb_bob)
+    T_cam_lidar:              # 4x4, LiDAR -> camera
+      [[  0.889834,  -0.456278,  -0.002501,  -0.386044],
+       [  0.001505,   0.008416,  -0.999963,  -0.279793],
+       [  0.456283,   0.889797,   0.008176,  -0.590995],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    T_lidar_cam:              # 4x4, camera -> LiDAR (inverse)
+      [[  0.889834,   0.001505,   0.456283,   0.613596],
+       [ -0.456278,   0.008416,   0.889797,   0.352077],
+       [ -0.002501,  -0.999963,   0.008176,  -0.275917],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+    t_cam_lidar: [-0.386044, -0.279793, -0.590995]
+    quaternion_cam_lidar_xyzw: [0.684332, -0.166138, 0.165775, 0.690367]
+    camera_position_in_lidar: [0.613596, 0.352077, -0.275917]   # +61 cm fwd, +35 cm left, -28 cm up
+    quaternion_lidar_cam_xyzw: [-0.684332, 0.166138, -0.165775, 0.690367]
+    viewing_direction_deg: {yaw: 62.85, pitch: 0.47, roll: 0.14}
+    stamp_minus_exposure_ms: 125.0
+    quality: {frames: 3, boards: 18, points: 162, reprojection_rms_px: 2.94, leave_one_out_rot_deg: 0.11, leave_one_out_trans_mm: 18.7, stable: false}
+    solved_at: '2026-09-28 18:42:20'
+    ros2_tf:
+      velodyne_to_cam5: ros2 run tf2_ros static_transform_publisher 0.613596 0.352077 -0.275917 -0.684332 0.166138 -0.165775 0.690367 velodyne cam5
+
+# ---------------------------------------------------------------------------
+# INS (ARN, /ARN_NAV_PVA /ARN_RAW_IMU) <-> LiDAR extrinsic + GNSS antenna lever arm
+# estimated 2026-11-09 from bag 20261105_152052 (90~636 s) by tools/lidar_imu_extrinsic.py (stage planar)
+# INS frame = ARN body: x forward, y right, z down (NED body). (bag header.frame_id is 'map' — not used)
+# Convention: p_ins = R_ins_lidar * p_lidar + t_ins_lidar   (T_ins_lidar maps LiDAR points into the INS body frame)
+# Method: planar hand-eye (INS yaw/ENU trajectory vs LiDAR ICP odometry) + roll/pitch from ground-plane normal vs accelerometer gravity
+# NOTE: z (vertical) of t_ins_lidar is NOT observable from planar driving -> user tape estimate -0.80 m used as prior
+# ---------------------------------------------------------------------------
+ins:
+  frame_id: ins
+  topics: [/ARN_NAV_PVA, /ARN_RAW_IMU]
+  axes: x forward, y right, z down
+  T_ins_lidar:              # 4x4, LiDAR -> INS body
+      [[  0.999862,   0.012001,   0.011449,   0.487258],
+       [  0.011814,  -0.999798,   0.016273,   0.001723],
+       [  0.011642,  -0.016135,  -0.999802,  -0.792048],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+  T_lidar_ins:              # 4x4, INS body -> LiDAR (inverse)
+      [[  0.999862,   0.011814,   0.011642,  -0.477991],
+       [  0.012001,  -0.999798,  -0.016135,  -0.016905],
+       [  0.011449,   0.016273,  -0.999802,  -0.797498],
+       [  0.000000,   0.000000,   0.000000,   1.000000]]
+  t_ins_lidar: [0.487258, 0.001723, -0.792048]
+  quaternion_ins_lidar_xyzw: [0.999933, 0.005954, 0.005773, -0.008102]
+  ins_position_in_lidar: [-0.477991, -0.016905, -0.797498]   # -48 cm fwd, -2 cm left, -80 cm up  (z from prior)
+  quaternion_lidar_ins_xyzw: [0.999933, 0.005954, 0.005773, 0.008102]
+  mounting_deg_ZYX: {yaw: 0.677, pitch: -0.667, roll: -179.075}   # roll ~ -180 = INS z-down vs LiDAR z-up
+  stamp_offset_lidar_to_ins_ms: 90.0    # lidar header.stamp + 90 ms = INS GPS time (recorder-PC clock lag during this bag; re-check per bag)
+  lidar_height_above_ground_m: 1.70     # median of 680 stationary scans, p5~p95 1.37~1.84
+  quality: {pairs: 274, translation_residual_cm: 8.6, xy_uncertainty_m: 0.05, yaw_uncertainty_deg: 0.3, roll_pitch_uncertainty_deg: 0.5, z_observable: false}
+  solved_at: '2026-11-09'
+  ros2_tf:
+    velodyne_to_ins: ros2 run tf2_ros static_transform_publisher -0.477991 -0.016905 -0.797498 0.999933 0.005954 0.005773 0.008102 velodyne ins
+
+gnss_antenna:
+  topic: /ARN_RAW_GNSSB
+  # GNSSB (RTK fixed) antenna position minus PVA position, rotated into body by PVA yaw; median of 2897 samples (90~636 s).
+  # This is the lever arm the INS currently applies between antenna and its PVA output point (IMU) — not an independent tape measurement.
+  # x/y reliable (p5~p95 x 0.57~0.88, y -0.30~0.22 while moving; 0.71~0.77 / -0.02~0.06 at rest); z from stationary samples only (p5~p95 -1.02~-0.79).
+  antenna_position_in_ins: [0.723, 0.032, -0.817]        # INS body frame: +72 cm fwd, +3 cm right, 82 cm up (z down)
+  antenna_position_in_lidar: [0.235776, -0.027039, 0.028139]   # +24 cm fwd, -3 cm left, +3 cm up  (z inherits the -0.80 m prior)
+  quality: {samples: 2897, rtk_fixed_only: true, xy_spread_p5_p95_m: 0.3, z_spread_stationary_p5_p95_m: 0.23}
+  solved_at: '2026-11-09'
