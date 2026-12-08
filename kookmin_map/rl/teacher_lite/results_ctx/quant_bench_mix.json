@@ -1,0 +1,131 @@
+{
+ "summary": [
+  {
+   "variant": "base",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 260.0,
+   "ctx_ms": 142.7,
+   "total_ms": 402.7,
+   "peak_GB": 3.57,
+   "cos_all": 1.0,
+   "cos_txt": 1.0,
+   "cos_img": 1.0,
+   "cos_min": 1.0
+  },
+  {
+   "variant": "vis8",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 155.7,
+   "ctx_ms": 128.3,
+   "total_ms": 284.1,
+   "peak_GB": 3.29,
+   "cos_all": 0.83295,
+   "cos_txt": 0.99932,
+   "cos_img": 0.78762,
+   "cos_min": -0.0104
+  },
+  {
+   "variant": "vis8mlp",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 177.2,
+   "ctx_ms": 128.1,
+   "total_ms": 305.2,
+   "peak_GB": 3.37,
+   "cos_all": 0.84019,
+   "cos_txt": 0.99939,
+   "cos_img": 0.79681,
+   "cos_min": 0.008
+  },
+  {
+   "variant": "lm8x0-1",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 270.0,
+   "ctx_ms": 85.4,
+   "total_ms": 355.4,
+   "peak_GB": 3.34,
+   "lm8": {
+    "excl": [
+     0,
+     1
+    ],
+    "no_down": []
+   },
+   "cos_all": 0.99614,
+   "cos_txt": 0.99488,
+   "cos_img": 0.99649,
+   "cos_min": 0.8467
+  },
+  {
+   "variant": "lm8nd",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 267.5,
+   "ctx_ms": 95.9,
+   "total_ms": 363.4,
+   "peak_GB": 3.34,
+   "lm8": {
+    "excl": [],
+    "no_down": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17
+    ]
+   },
+   "cos_all": 0.99776,
+   "cos_txt": 0.99716,
+   "cos_img": 0.99792,
+   "cos_min": 0.9408
+  },
+  {
+   "variant": "lm8nd0-1",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 268.8,
+   "ctx_ms": 82.1,
+   "total_ms": 350.8,
+   "peak_GB": 3.35,
+   "lm8": {
+    "excl": [],
+    "no_down": [
+     0,
+     1
+    ]
+   },
+   "cos_all": 0.99557,
+   "cos_txt": 0.99427,
+   "cos_img": 0.99592,
+   "cos_min": 0.8302
+  }
+ ]
+}

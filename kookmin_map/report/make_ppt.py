@@ -44,7 +44,7 @@ def clone(src, before):
 
 
 # 12-07 추가 슬라이드: 결론(_ALL[26]) 앞에 dense(1단), 추종 제어(2단, 결론 양식 복제), WAM 폐루프(1단)
-_EXTRA = {"dense": clone(_ALL[25], _ALL[26]), "trk": clone(_ALL[26], _ALL[26]), "wam": clone(_ALL[25], _ALL[26]), "safe": clone(_ALL[26], _ALL[26]), "light": clone(_ALL[26], _ALL[26])}
+_EXTRA = {"dense": clone(_ALL[25], _ALL[26]), "trk": clone(_ALL[26], _ALL[26]), "wam": clone(_ALL[25], _ALL[26]), "safe": clone(_ALL[26], _ALL[26]), "light": clone(_ALL[26], _ALL[26]), "light2": clone(_ALL[26], _ALL[26])}
 # skel2 = skel + 영상 슬라이드 3 장(4: 데이터셋, 13: 시나리오, 18: 교착). S 는 기존 순서 그대로
 NEW = {"data": _ALL[3], "scen": _ALL[12], "post": _ALL[17], "carla": _ALL[20], "cat": _ALL[21], "p12": _ALL[22], "p34": _ALL[23], "park": _ALL[24], "hyb": _ALL[25]}
 S = [x for i, x in enumerate(_ALL) if i not in (3, 12, 17, 20, 21, 22, 23, 24, 25)]
@@ -632,6 +632,45 @@ text(s, BR[0], BR[1] + 2.3, BR[2], 1.7, [
     ("• 예상: 문맥 교사(442 ms/0.5 s) + 학생 206 ms + CARLA 107 ms/틱 → 게임 1 s = 벽시계 약 7 s. v4HS2(12-09/10)가 오면 실측", "c"),
     ("• 교사 정밀도는 bf16 기준 측정. 서버 fp32 규칙을 따르면 약 2 배 이상 느려짐 → 결정 필요", "c")], size=10.5)
 s.notes_slide.notes_text_frame.text = "교사와 학생을 함께 폐루프에 넣기 위해 재학습 없이 줄일 수 있는 것을 정리했습니다. 교사는 답 생성을 없애고 18 층 문맥만 계산해 1회 호출이 4.1 초에서 0.44 초가 되었고, 논문의 토큰 축소 방법은 25 % 병합만 정밀도를 지키며 40 ms 정도 줄였습니다. 학생은 시간이 기록이 아니라 CPU 전처리에 있어, JPEG 병렬과 GPU 전처리로 틱당 496 ms 에서 206 ms 로 줄였고 주행 결과는 그대로였습니다."
+
+# ================================================================== Ⅵ. 50 ms 목표: 교사 bf16 양자화·가지치기 + 학생 주기·CUDA Graph (12-08 추가)
+s = _EXTRA["light2"]; W_ = CT["wam"]
+_QB = {}
+for _t in ("fp32ref", "skip", "sq"):
+    _f = f"{_TL}/quant_bench_{_t}.json"
+    if os.path.exists(_f): _QB[_t] = {r["variant"]: r for r in json.load(open(_f))["summary"]}
+_JB = [json.loads(l) for l in open(os.path.join(R, "..", "rl", "wam_cl", "runs", "joint_bench.jsonl"))] if os.path.exists(os.path.join(R, "..", "rl", "wam_cl", "runs", "joint_bench.jsonl")) else []
+def _jb(hz, quant, reduce=0.0, vc=1):
+    r = [x for x in _JB if x["hz"] == hz and x.get("quant") == quant and x.get("reduce", 0) == reduce and x.get("vis_compile", 0) == vc]
+    return r[-1] if r else None
+_J = [("20 Hz eager · 교사 bf16 (원래)", _jb(20, "none", vc=0)), ("10 Hz Graph · 교사 W8A8+컴파일", _jb(10, "lm8nd")),
+      ("4 Hz Graph · 〃", _jb(4, "lm8nd")), ("4 Hz Graph · 〃 + 병합 25 %", _jb(4, "lm8nd", 0.25)), ("2 Hz Graph · 〃", _jb(2, "lm8nd"))]
+_dsg = lambda h: f"{W_[f'cascade_safel_g{h}_ctrl6']['ds']:.1f}" if f"cascade_safel_g{h}_ctrl6" in W_ else "TBD"
+frame(s, "Ⅵ. 교사·학생 동시 50 ms/틱 ─ 교사 양자화 + 학생 주기·CUDA Graph", "WAM 경량화",
+      ["한 GPU(3080 Ti)에 교사(Qwen2-VL 18 층 문맥, 0.5 s 마다) + 학생(LaQ-AD) · 폐루프 기록 240 틱 재생 · 틱 = CARLA 20 Hz 한 스텝",
+       f"6 경로 DS 10 / 4 / 2 Hz: {_dsg(10)} / {_dsg(4)} / {_dsg(2)} (기준 86.7) → 4 Hz 유지: 틱 평균 248 → 55 ms (2 Hz 44 ms 는 급정거 실패)"],
+      ["교사 bf16: 양자화·가지치기 (ms/호출)", "학생 + 교사 동시 실행 (ms/틱)"])
+_q = lambda t, v, k, f="{:.0f}": f.format(_QB[t][v][k]) if t in _QB and v in _QB[t] else "-"
+rows = [["변형", "시각", "18 층", "합계", "영상 cos"]] + [[nm, _q("fp32ref", v, "vis_ms"), _q("fp32ref", v, "ctx_ms"), _q("fp32ref", v, "total_ms"), _q("fp32ref", v, "cos_img", "{:.3f}")]
+        for nm, v in (("fp32 (기준)", "fp32"), ("bf16", "base"), ("+ 시각 컴파일", "viscomp"), ("+ LM W8A8 (down 제외)", "lm8nd"),
+                      ("+ LM W8A8 전부", "lm8"), ("시각 SmoothQuant W8A8", "vis8sq50"), ("채택: 컴파일 + LM W8A8", "viscomp+lm8nd"))] + \
+       [[nm, _q("skip", v, "vis_ms"), _q("skip", v, "ctx_ms"), _q("skip", v, "total_ms"), _q("skip", v, "cos_img", "{:.3f}") + "*"]
+        for nm, v in (("가지치기: LM 블록 2 개", "lmskip2"), ("가지치기: 시각 블록 4 개", "visskip4"))]
+table(s, rows, BL[0], BL[1], BL[2], colw=[2.25, 0.75, 0.75, 0.75, 0.95], size=9.5, rowh=0.24, hl_col=None)
+text(s, BL[0], BL[1] + 2.7, BL[2], 1.35, [
+    ("• cos 는 fp32 18 층 출력 기준. bf16 자체가 영상 cos 0.897 → 컴파일·LM W8A8(int8 텐서코어, torchao)은 그 잡음 안(0.898), 403 → 308 ms", "c"),
+    ("• 시각 W8A8 은 SmoothQuant(α 0.5, norm 에 접어 넣음)로도 0.84 → 버림. *가지치기(ShortGPT 블록 영향도)는 bf16 대비 cos: LM 0.58 · 시각 0.70 → 재학습 없이는 불가", "c"),
+    ("• LM down_proj 는 활성 외곽값이 커서 bf16 유지 (전부 W8A8 이면 텍스트 cos 0.994)", "c")], size=9.5)
+_jv = lambda r, k, f="{:.1f}": f.format(r[k]) if r else "-"
+rows = [["설정", "평균", "최대", "교사", "전처리", "학생"]] + [[nm, _jv(r, "avg_ms"), _jv(r, "max_ms", "{:.0f}"), _jv(r, "teacher_ms_per_tick"), _jv(r, "pre_ms_per_tick"), _jv(r, "student_ms_per_tick")] for nm, r in _J]
+table(s, rows, BR[0], BR[1], BR[2], colw=[2.45, 0.7, 0.65, 0.75, 0.8, 0.85], size=9.5, rowh=0.27, hl_col=None)
+text(s, BR[0], BR[1] + 1.75, BR[2], 2.3, [
+    ("• 학생 주기 낮추기 = 정확: 폐루프 디코더는 20 Hz 틱을 시간 뱅크 10 개에 돌려 넣어 각 뱅크가 0.5 s 간격만 봄 → 2·5·10 틱마다만 추론하고 뱅크 번호를 유지하면 추론 틱 출력이 20 Hz 와 비트 동일(240 틱 재생 확인). 사이 틱은 직전 계획 유지(PID 는 매 틱)", "c"),
+    ("• CUDA Graph: 프레임 전체(백본·디코더 6 층·뱅크 갱신)를 한 그래프로 → 학생 145 → 76 ms/호출, 출력 비트 동일. 사이 틱 4 ms", "c"),
+    ("• 계획을 자차 이동(GPS·나침반 SE(2))만큼 옮기면 오히려 0.4 → 0.9 m 나빠져 쓰지 않음", "c"),
+    (f"• 2 Hz(0.5 s 묵힌 계획)는 급정거·보행자 경로에서 충돌(24330 60 → 17, 26406 100 → 36) → DS {_dsg(2)}. 4·10 Hz 는 경로별 점수까지 기준과 같음", "c"),
+    ("• 남은 한계: 4 Hz 평균 55 ms(교사 29 · 전처리 11 · 학생 15), 교사 호출 틱만 ~450 ms(동기). 50 ms 아래로는 교사 비동기화(나이 분포 변화) 또는 재학습 필요", "b")], size=10)
+s.notes_slide.notes_text_frame.text = "교사와 학생을 한 GPU 에서 함께 돌려 틱당 50 ms 를 목표로 했습니다. 교사는 bf16 에 LM 부분 int8 양자화와 시각 인코더 컴파일로 403 ms 에서 308 ms 로, 정밀도는 bf16 자체 오차 범위 안에 있습니다. 시각 양자화와 블록 가지치기는 재학습 없이는 정밀도가 크게 떨어져 버렸습니다. 학생은 시간 뱅크 구조 덕분에 주기를 낮춰도 출력이 정확히 같고, CUDA Graph 로 한 번 호출이 145 에서 76 ms 가 되었습니다. 2 Hz 학생은 틱 평균 44 ms 이지만 급정거 경로에서 충돌이 늘어 DS 가 68.8 로 떨어졌고, 4 Hz 는 6 경로 점수가 기준과 같으면서 틱 평균 55 ms 입니다. 교사를 부르는 틱만 길어지는 한계가 남아 있습니다."
 
 # ================================================================== 19–20 Q&A, 감사: 양식 그대로
 # ================================================================== 영상 슬라이드 (A 형)

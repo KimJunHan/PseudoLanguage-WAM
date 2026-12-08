@@ -176,6 +176,8 @@ class _VisBatchGraph:
             h = vis.patch_embed(self.pv.view(n * shape[0], -1)).view(n, N, -1)
             rot = idx = size = None
             for li, blk in enumerate(vis.blocks):
+                if getattr(blk, "_laq_skip", False):                    # 학습 없는 블록 가지치기(bench_quant visskipN): 잔차 그대로 통과
+                    continue
                 if li >= start and r > 0 and h.shape[1] > 2 * r:
                     if rot is None:
                         rot = self.rot[None].expand(n, -1, -1).contiguous()
@@ -190,10 +192,12 @@ class _VisBatchGraph:
             if idx is not None:                                         # 되돌리기(unmerge): 원래 토큰마다 자기 군집의 은닉
                 h = h.gather(1, idx[..., None].expand(-1, -1, h.shape[-1]))
             return vis.merger(h.reshape(n * N, -1)).view(n, N // E.merge, -1)
+        if getattr(E, "vis_compile", False):                            # 양자화(W8A8) 시각 인코더: 양자화·역양자화 융합(그래프 캡처 전에 컴파일)
+            fn = torch.compile(fn, mode="max-autotune-no-cudagraphs", dynamic=False)
         s = torch.cuda.Stream()
         s.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(s), torch.no_grad():
-            for _ in range(2):
+            for _ in range(3):
                 fn()
         torch.cuda.current_stream().wait_stream(s)
         self.graph = torch.cuda.CUDAGraph()

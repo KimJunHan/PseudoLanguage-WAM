@@ -1034,6 +1034,369 @@
    "merge_frac_hold": 0.042487684729064036,
    "merge_frac_launch": 0.18041871921182265,
    "teacher_ms": 4139.0
+  },
+  "cascade_safel_lite_ctrl6": {
+   "ds": 86.666667,
+   "rc": 100.0,
+   "pen": 0.866667,
+   "coll_veh": 2,
+   "blocked": 0,
+   "off_lane": 0,
+   "routes": [
+    {
+     "id": "24330",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 24.45,
+     "town": "Town10HD"
+    },
+    {
+     "id": "24340",
+     "name": "ControlLoss",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 14.05,
+     "town": "Town10HD"
+    },
+    {
+     "id": "26406",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 32.3,
+     "town": "Town04"
+    },
+    {
+     "id": "26956",
+     "name": "SignalizedJunctionRightTurn",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 25.1,
+     "town": "Town05"
+    },
+    {
+     "id": "27515",
+     "name": "PedestrianCrossing",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 93.1,
+     "town": "Town03"
+    },
+    {
+     "id": "28111",
+     "name": "T_Junction",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 17.15,
+     "town": "Town04"
+    }
+   ],
+   "brake_lag_s": {
+    "24330": 0.0,
+    "24340": 9.700000000000001,
+    "26406": 2.3000000000000003,
+    "26956": 1.2000000000000002,
+    "27515": 0.0,
+    "28111": 3.1500000000000004
+   },
+   "brake_when_pid_brakes": 0.2115261604388555,
+   "ctrl_ms": 1.2265243530273438,
+   "ctrl_ms_p99": 2.45826931476593,
+   "merge_frac_hard": 0.4460344409410623,
+   "merge_frac_soft": 0.020130972592772252,
+   "merge_frac_hold": 0.0,
+   "merge_frac_launch": 0.08367693427116178,
+   "teacher_ms": 4155.0
+  },
+  "cascade_safel_g2_ctrl6": {
+   "ds": 68.817452,
+   "rc": 100.0,
+   "pen": 0.688174,
+   "coll_veh": 6,
+   "blocked": 0,
+   "off_lane": 1,
+   "routes": [
+    {
+     "id": "24330",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 16.904709,
+     "inf": {
+      "collisions_vehicle": 3,
+      "outside_route_lanes": 1
+     },
+     "t": 27.0,
+     "town": "Town10HD"
+    },
+    {
+     "id": "24340",
+     "name": "ControlLoss",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 14.35,
+     "town": "Town10HD"
+    },
+    {
+     "id": "26406",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 36.0,
+     "inf": {
+      "collisions_vehicle": 2
+     },
+     "t": 41.65,
+     "town": "Town04"
+    },
+    {
+     "id": "26956",
+     "name": "SignalizedJunctionRightTurn",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 27.95,
+     "town": "Town05"
+    },
+    {
+     "id": "27515",
+     "name": "PedestrianCrossing",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 93.2,
+     "town": "Town03"
+    },
+    {
+     "id": "28111",
+     "name": "T_Junction",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 20.8,
+     "town": "Town04"
+    }
+   ],
+   "brake_lag_s": {
+    "24330": 0.25,
+    "24340": 9.35,
+    "26406": 0.4,
+    "26956": 1.0,
+    "27515": 1.05,
+    "28111": 2.35
+   },
+   "brake_when_pid_brakes": 0.2457980290055275,
+   "ctrl_ms": 1.2815704345703125,
+   "ctrl_ms_p99": 3.031161212921138,
+   "merge_frac_hard": 0.44943320737941767,
+   "merge_frac_soft": 0.010002222716159146,
+   "merge_frac_hold": 0.0,
+   "merge_frac_launch": 0.07801733718604134,
+   "teacher_ms": 4114.0
+  },
+  "cascade_safel_g4_ctrl6": {
+   "ds": 86.666667,
+   "rc": 100.0,
+   "pen": 0.866667,
+   "coll_veh": 2,
+   "blocked": 0,
+   "off_lane": 0,
+   "routes": [
+    {
+     "id": "24330",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 25.05,
+     "town": "Town10HD"
+    },
+    {
+     "id": "24340",
+     "name": "ControlLoss",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 14.65,
+     "town": "Town10HD"
+    },
+    {
+     "id": "26406",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 31.65,
+     "town": "Town04"
+    },
+    {
+     "id": "26956",
+     "name": "SignalizedJunctionRightTurn",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 24.4,
+     "town": "Town05"
+    },
+    {
+     "id": "27515",
+     "name": "PedestrianCrossing",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 93.05,
+     "town": "Town03"
+    },
+    {
+     "id": "28111",
+     "name": "T_Junction",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 20.75,
+     "town": "Town04"
+    }
+   ],
+   "brake_lag_s": {
+    "24330": 0.0,
+    "24340": 1.8250000000000002,
+    "26406": 0.8500000000000001,
+    "26956": 5.925000000000001,
+    "27515": 0.45,
+    "28111": 1.7000000000000002
+   },
+   "brake_when_pid_brakes": 0.23368017623821893,
+   "ctrl_ms": 1.2537031173706055,
+   "ctrl_ms_p99": 2.9528328180313137,
+   "merge_frac_hard": 0.47053209257933665,
+   "merge_frac_soft": 0.016702457647339537,
+   "merge_frac_hold": 0.0,
+   "merge_frac_launch": 0.0744452397995705,
+   "teacher_ms": 4139.0
+  },
+  "cascade_safel_g10_ctrl6": {
+   "ds": 86.666667,
+   "rc": 100.0,
+   "pen": 0.866667,
+   "coll_veh": 2,
+   "blocked": 0,
+   "off_lane": 0,
+   "routes": [
+    {
+     "id": "24330",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 27.45,
+     "town": "Town10HD"
+    },
+    {
+     "id": "24340",
+     "name": "ControlLoss",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 14.15,
+     "town": "Town10HD"
+    },
+    {
+     "id": "26406",
+     "name": "HardBreakRoute",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 32.15,
+     "town": "Town04"
+    },
+    {
+     "id": "26956",
+     "name": "SignalizedJunctionRightTurn",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 60.0,
+     "inf": {
+      "collisions_vehicle": 1
+     },
+     "t": 24.2,
+     "town": "Town05"
+    },
+    {
+     "id": "27515",
+     "name": "PedestrianCrossing",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 92.65,
+     "town": "Town03"
+    },
+    {
+     "id": "28111",
+     "name": "T_Junction",
+     "status": "Completed",
+     "rc": 100,
+     "ds": 100.0,
+     "inf": {},
+     "t": 17.95,
+     "town": "Town04"
+    }
+   ],
+   "brake_lag_s": {
+    "24330": 0.0,
+    "24340": 7.525,
+    "26406": 0.35000000000000003,
+    "26956": 0.9500000000000001,
+    "27515": 0.0,
+    "28111": 9.35
+   },
+   "brake_when_pid_brakes": 0.19414380937814713,
+   "ctrl_ms": 1.2616541385650635,
+   "ctrl_ms_p99": 2.528826665878296,
+   "merge_frac_hard": 0.43083193478782067,
+   "merge_frac_soft": 0.01774154878925917,
+   "merge_frac_hold": 0.0,
+   "merge_frac_launch": 0.10069527691201151,
+   "teacher_ms": 4168.0
   }
  }
 }

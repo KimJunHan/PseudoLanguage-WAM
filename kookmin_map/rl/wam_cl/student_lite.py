@@ -16,6 +16,7 @@ import torch.nn.functional as F
 
 _POOL = ThreadPoolExecutor(6)
 _MARK = "_student_lite_ready"
+_DUMMY = np.zeros((2, 2, 3), np.uint8)       # 학생이 추론하지 않는 틱(student_graph 주기 낮추기)의 자리표시 영상 — 교사·학생 어디에도 쓰이지 않는다
 
 
 def _jpeg(img):
@@ -28,7 +29,11 @@ def make_tick(CAMERA):
     def tick(self, input_data):
         """hipad_b2d_agent.SparseAgent.tick 과 같은 내용, JPEG 왕복만 병렬."""
         self.step += 1
-        imgs = dict(zip(CAMERA, _POOL.map(lambda c: _jpeg(input_data[c][1]), CAMERA)))
+        skip = getattr(self, "stu_skip", None)
+        if skip is not None and skip():          # 이 틱은 학생 추론·교사 갱신이 없다(student_graph.Decimate 가 확인) → JPEG 왕복 생략
+            imgs = {c: _DUMMY for c in CAMERA}
+        else:
+            imgs = dict(zip(CAMERA, _POOL.map(lambda c: _jpeg(input_data[c][1]), CAMERA)))
         bev = cv2.cvtColor(input_data['bev'][1][:, :, :3], cv2.COLOR_BGR2RGB)
         gps = input_data['GPS'][1][:2]
         speed = input_data['SPEED'][1]['speed']
@@ -59,8 +64,9 @@ def make_tick(CAMERA):
 class GpuPipe:
     """ResizeCropFlipImage + NormalizeMultiviewImage(to_rgb) + NuScenesSparse4DAdaptor + Collect 의 GPU 판(hipad_runner._gpu_inputs 와 같음)."""
 
-    def __init__(self, norm, device="cuda"):
+    def __init__(self, norm, device="cuda", agent=None):
         self.dev = device
+        self.agent = agent
         self.mean = torch.tensor(norm["mean"], device=device).view(1, 3, 1, 1)
         self.std = torch.tensor(norm["std"], device=device).view(1, 3, 1, 1)
         self.to_rgb = bool(norm.get("to_rgb", True))
@@ -69,6 +75,11 @@ class GpuPipe:
     def __call__(self, inp):
         a = inp["aug_config"]
         (nW, nH), (x0, y0, x1, y1), r = a["resize_dims"], a["crop"], a["resize"]
+        skip = getattr(self.agent, "stu_skip", None)
+        if skip is not None and skip():          # 추론하지 않는 틱: 영상 올리기·크기 바꾸기 생략(모델은 직전 출력을 쓴다)
+            z = torch.zeros(1)
+            return {"img": z, "img_metas": [dict(timestamp=inp["timestamp"])], "projection_mat": z, "image_wh": z,
+                    "gt_ego_fut_cmd": z, "timestamp": z, "target_point": z, _MARK: True}
         x = torch.from_numpy(np.stack(inp["img"])).to(self.dev, non_blocking=True).permute(0, 3, 1, 2).float()   # N,3,H,W (BGR)
         x = F.interpolate(x, size=(nH, nW), mode="bicubic", align_corners=False, antialias=True)
         x = x.round_().clamp_(0, 255)[:, :, y0:y1, x0:x1]
@@ -109,5 +120,5 @@ def install(agent, cfg_norm=None):
         cfg_norm = next(p for p in agent.inference_only_pipeline.transforms if type(p).__name__ == "NormalizeMultiviewImage")
         cfg_norm = dict(mean=cfg_norm.mean.tolist(), std=cfg_norm.std.tolist(), to_rgb=cfg_norm.to_rgb)
     agent._orig_pipeline = agent.inference_only_pipeline
-    agent.inference_only_pipeline = GpuPipe(cfg_norm)
+    agent.inference_only_pipeline = GpuPipe(cfg_norm, agent=agent)
     print(f"[student-lite] JPEG 병렬 6 · GPU 전처리 (정규화 {cfg_norm})", flush=True)

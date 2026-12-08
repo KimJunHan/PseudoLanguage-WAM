@@ -7,6 +7,9 @@
 #              그 외 B2D 제동(1.1<v/desired≤비율) → 가속만 0(제동은 cascade). 조향은 항상 cascade.
 #            WAM_SAFE_HOLD=초 강제 제동 뒤 이 시간 동안 제동 1.0 유지(기본 0, 계획의 정지 신호 깜빡임 대응). merge 기록: 1 가속 차단, 2 강제 제동, 3 유지, 4 출발 보조
 #            WAM_LITE_PRE=1 학생 전처리 경량화(student_lite.py), WAM_LITE_IO=1 시각화·매 틱 json 끔(stage_timer.py)
+#            WAM_STUDENT_HZ=10/4/2 학생을 2·5·10 틱마다만 추론(뱅크 번호 유지 → 추론 틱 출력은 20 Hz 와 비트 동일, 사이 틱은 직전 계획 당김),
+#            WAM_STUDENT_GRAPH=1 학생 프레임 전체 CUDA Graph(student_graph.py, 출력 비트 동일)
+#            WAM_RECORD=<폴더> 학생 입력·출력 틱별 기록(recorder.py, 오프라인 경량화 비교용)
 #            WAM_SAFE_LAUNCH=1 v<1 m/s 에서 그림자 B2D 가속이 더 크면 그것을 사용(강제 제동으로 선 뒤 cascade 가 출발 못 하는 문제)
 #   평가기 --agent 로 이 파일을 준다(run_cl.sh 셋째 인자). 틱별 기록: $SAVE_PATH/ctrl_<경로>.npz
 import os
@@ -58,10 +61,17 @@ class WamCascadeAgent(LaQTeacherSparseAgent):
             import student_lite
             student_lite.install(self)
         self.prof = stage_timer.install(self)
+        if os.environ.get("WAM_STUDENT_HZ", "20") != "20" or os.environ.get("WAM_STUDENT_GRAPH", "0") == "1":
+            import student_graph                                 # 학생 10 Hz 추론 / CUDA Graph(재학습 없음)
+            student_graph.install(self)
+        if os.environ.get("WAM_RECORD"):
+            import recorder
+            recorder.install(self)
         print(f"[WamCascade] 제어기 cascade, 잔차 {p or '없음'}, 안전 병합 {self.safe} (비율 {self.safe_ratio}, 유지 {self.safe_hold} 틱, 출발 보조 {self.safe_launch})", flush=True)
 
     def run_step(self, input_data, timestamp):
         self.prof["new_tick"]()
+        self._stu_k = getattr(self, "_stu_k", -1) + 1             # run_step 호출 번호(student_graph.stu_skip 판단)
         tw = time.perf_counter(); gap_ms = 1000 * (tw - self._tw_prev) if getattr(self, "_tw_prev", None) else 0.0; self._tw_prev = tw
         control = super().run_step(input_data, timestamp)       # 학생 계획 + B2D PID(버림)
         base_ms = 1000 * (time.perf_counter() - tw)              # 학생 추론 (+ 0.5 s 마다 교사 호출) 벽시계 ms

@@ -51,7 +51,7 @@ if os.path.exists(vs): st["res_v2_val"] = json.load(open(vs))
 
 # ------------------------------------------------------------------ 3) WAM 폐루프
 WR = os.path.join(SV, "rl/wam_cl/runs"); wam = {}
-for n in ("b2d_pid_ctrl6", "cascade_ctrl6", "cascade_res_ctrl6", "cascade_safe_ctrl6", "cascade_safel_ctrl6", "cascade_safelh_ctrl6"):
+for n in ("b2d_pid_ctrl6", "cascade_ctrl6", "cascade_res_ctrl6", "cascade_safe_ctrl6", "cascade_safel_ctrl6", "cascade_safelh_ctrl6", "cascade_safel_lite_ctrl6", "cascade_safel_g2_ctrl6", "cascade_safel_g4_ctrl6", "cascade_safel_g10_ctrl6"):
     f = f"{WR}/{n}/ckpt.json"
     if not os.path.exists(f): continue
     d = json.load(open(f)); g = dict(zip(d.get("labels", []), d.get("values", [])))

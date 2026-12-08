@@ -1,0 +1,76 @@
+{
+ "summary": [
+  {
+   "variant": "base",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 260.1,
+   "ctx_ms": 143.7,
+   "total_ms": 403.9,
+   "peak_GB": 3.57,
+   "cos_all": 1.0,
+   "cos_txt": 1.0,
+   "cos_img": 1.0,
+   "cos_min": 1.0
+  },
+  {
+   "variant": "vis8sq50",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 181.7,
+   "ctx_ms": 128.4,
+   "total_ms": 310.2,
+   "peak_GB": 4.18,
+   "vis_sq": {
+    "alpha": 0.5,
+    "fc2": false
+   },
+   "cos_all": 0.88626,
+   "cos_txt": 0.99955,
+   "cos_img": 0.85539,
+   "cos_min": -0.0148
+  },
+  {
+   "variant": "vis8sq80",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 179.6,
+   "ctx_ms": 128.8,
+   "total_ms": 308.4,
+   "peak_GB": 4.2,
+   "vis_sq": {
+    "alpha": 0.8,
+    "fc2": false
+   },
+   "cos_all": 0.84849,
+   "cos_txt": 0.99931,
+   "cos_img": 0.8074,
+   "cos_min": -0.0123
+  },
+  {
+   "variant": "vis8sq50f",
+   "gpu": "NVIDIA GeForce RTX 3080 Ti",
+   "geom": "v4h:6",
+   "compile": true,
+   "P": 3909,
+   "vis_ms": 154.0,
+   "ctx_ms": 129.7,
+   "total_ms": 283.7,
+   "peak_GB": 4.2,
+   "vis_sq": {
+    "alpha": 0.5,
+    "fc2": true
+   },
+   "cos_all": 0.85758,
+   "cos_txt": 0.99948,
+   "cos_img": 0.81892,
+   "cos_min": -0.0429
+  }
+ ]
+}
